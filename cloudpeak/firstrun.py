@@ -155,7 +155,11 @@ class FirstRun:
                     "have_setdata": self.have_setdata()}
 
 
-def app(view: Callable[[], dict[str, Any]], actions: dict[str, Callable[[], Any]]) -> FastAPI:
+PACK_MAX_BYTES = 200 * 1024 * 1024  # an uploaded data pack (cloudpeak.datapack): a whole set's is about 25 MB
+
+
+def app(view: Callable[[], dict[str, Any]], actions: dict[str, Callable[[], Any]],
+        upload: Callable[[bytes], Any] | None = None) -> FastAPI:
     """The first-run page and its API (FastAPI, with the panel's Host check: cloudpeak.server):
 
     GET  /, /setup              the page (web/firstrun.html)
@@ -163,6 +167,7 @@ def app(view: Callable[[], dict[str, Any]], actions: dict[str, Callable[[], Any]
                                 /static answers it once the panel is up)
     GET  /api/firstrun          ``view()``: the FirstRun's snapshot with the app's phase
     POST /api/firstrun/<name>   ``actions[name]()`` (retry, continue): {"ok": what it returned}
+    POST /api/firstrun/pack     the body is a data pack (the page's 「导入朋友发来的数据包」): ``upload(bytes)``
 
     Every other path answers 503 (the panel is not up yet). A POST must come from the page's own origin."""
     from .server import LOCAL_NAMES, _HostCheck, same_origin
@@ -185,6 +190,25 @@ def app(view: Callable[[], dict[str, Any]], actions: dict[str, Callable[[], Any]
     @web.get("/api/firstrun")
     def api_view() -> JSONResponse:
         return JSONResponse(view(), headers={"Cache-Control": "no-store"})
+
+    @web.post("/api/firstrun/pack")
+    async def api_pack(request: Request) -> JSONResponse:
+        if not same_origin(request.headers.get("origin"), request.headers.get("host"), request.url.scheme):
+            return JSONResponse({"error": "只接受面板自己页面的请求"}, status_code=403)
+        if upload is None:
+            return JSONResponse({"error": "没有 pack"}, status_code=404)
+        try:
+            size = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            size = 0
+        if size > PACK_MAX_BYTES:
+            return JSONResponse({"error": "文件太大，不是数据包"}, status_code=413)
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > PACK_MAX_BYTES:
+                return JSONResponse({"error": "文件太大，不是数据包"}, status_code=413)
+        return JSONResponse({"ok": bool(upload(bytes(data)))})
 
     @web.post("/api/firstrun/{name}")
     def api_act(name: str, request: Request) -> JSONResponse:

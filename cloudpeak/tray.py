@@ -3,7 +3,8 @@
 What it offers (``menu_items``): 打开全屏版 (also a click or double click on the icon), the update notice when
 there is one (``有新版本 X（下载安装包）``: opens the installer's address in the default browser, which downloads
 it; the app itself downloads nothing), 重新取数据 (the first run's fetch again, after a patch), 自检 (the app's self-test in a process of its
-own; with a game open it also checks the window capture on it) and 退出. The menu is plain data and an action is a
+own; with a game open it also checks the window capture on it), 导出数据包 / 导入数据包 (the fetched data in one zip, for a
+friend whose network does not reach the sources: cloudpeak.datapack) and 退出. The menu is plain data and an action is a
 function (``act``): the tests drive both without a window.
 
 The icon belongs to a hidden top-level window of ours (never shown) on its own thread, which pumps its messages:
@@ -35,7 +36,7 @@ _NOTIFYICON_VERSION_4 = 4
 _MF_STRING, _MF_SEPARATOR, _MF_GRAYED = 0x0, 0x800, 0x1
 _TPM_RIGHTBUTTON, _TPM_RETURNCMD, _TPM_NONOTIFY = 0x2, 0x100, 0x80
 
-OPEN, UPDATE, REFETCH, QUIT, SELFTEST = 1, 2, 3, 4, 5  # menu command ids
+OPEN, UPDATE, REFETCH, QUIT, SELFTEST, EXPORT, IMPORT = 1, 2, 3, 4, 5, 6, 7  # menu command ids
 
 
 @dataclass(frozen=True)
@@ -48,12 +49,13 @@ class Item:
 
 def menu_items(update_version: str | None = None, busy: bool = False) -> list[Item]:
     """The menu, top to bottom. ``update_version``: a newer release was found; ``busy``: the data is being fetched
-    (重新取数据 is greyed out)."""
+    (重新取数据 and the data pack's two are greyed out)."""
     items = [Item(OPEN, "打开全屏版", default=True)]
     if update_version:
         items.append(Item(UPDATE, f"有新版本 {update_version}（下载安装包）"))
-    items += [Item(0), Item(REFETCH, "重新取数据（游戏更新补丁之后）", enabled=not busy), Item(SELFTEST, "自检（开着对局时也查按窗口截图）"),
-              Item(0), Item(QUIT, "退出")]
+    items += [Item(0), Item(REFETCH, "重新取数据（游戏更新补丁之后）", enabled=not busy),
+              Item(EXPORT, "导出数据包（发给取不到数据的朋友）", enabled=not busy), Item(IMPORT, "导入数据包（朋友发来的）", enabled=not busy),
+              Item(SELFTEST, "自检（开着对局时也查按窗口截图）"), Item(0), Item(QUIT, "退出")]
     return items
 
 

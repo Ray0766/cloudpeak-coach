@@ -41,6 +41,7 @@ const show = new Function(...Object.keys(env), `${src}\nreturn show;`)(...Object
       await new Promise((r) => setImmediate(r));
       shown.buttons[id] = { text: el(id).textContent, posts: [...posts] };
     }
+    shown.pack = { shown: !el('pack').hidden, say: el('packsay').hidden ? '' : el('packsay').textContent, bad: el('packsay').className === 'bad' };
     shown.replaced = [...replaced];
     out.push(shown);
   }

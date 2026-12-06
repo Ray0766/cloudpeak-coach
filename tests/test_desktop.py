@@ -447,6 +447,89 @@ def test_the_first_run_page_offers_what_each_phase_allows_and_a_new_try_when_the
     assert "「重试没成功的」" in shown["failed"]["say"]  # the button's own name (it said 点「重试」)
 
 
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_the_first_run_page_offers_a_friends_data_pack_when_the_fetch_did_not_get_everything():
+    pack = {"state": "failed", "text": "没导入：数据包是第 18 赛季的"}
+    views = [{"phase": "fetching", "steps": [], "lines": []}, {"phase": "partial", "steps": [], "lines": []},
+             {"phase": "failed", "steps": [], "lines": []}, {"phase": "failed", "steps": [], "lines": [], "pack": pack},
+             {"phase": "partial", "steps": [], "lines": [], "pack": {"state": "working", "text": "正在导入…"}}]
+    out = subprocess.run([NODE, str(REPO / "tests" / "js" / "firstrun_page.js"), str(REPO / "cloudpeak" / "web" / "firstrun.html"),
+                          json.dumps(views)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True).stdout
+    fetching, partial, failed, refused, working = json.loads(out)
+    assert not fetching["pack"]["shown"] and partial["pack"]["shown"] and failed["pack"]["shown"]
+    assert "导出数据包" in partial["say"] and "导入朋友发来的数据包" in failed["say"]
+    assert refused["pack"] == {"shown": True, "say": "没导入：数据包是第 18 赛季的", "bad": True}
+    assert working["pack"] == {"shown": False, "say": "正在导入…", "bad": False} and working["buttons"] == {}
+
+
+def test_the_first_run_page_takes_a_pack_from_its_own_origin_only():
+    got = []
+    c = TestClient(firstrun.app(lambda: {"phase": "failed"}, {}, upload=lambda data: got.append(data) or True))
+    assert c.post("/api/firstrun/pack", content=b"PK zip", headers={"origin": "http://testserver"}).json() == {"ok": True}
+    assert got == [b"PK zip"]
+    assert c.post("/api/firstrun/pack", content=b"x", headers={"origin": "http://evil.example"}).status_code == 403
+    big = c.post("/api/firstrun/pack", content=b"x", headers={"origin": "http://testserver", "content-length": str(firstrun.PACK_MAX_BYTES + 1)})
+    assert big.status_code == 413 and len(got) == 1
+    assert TestClient(firstrun.app(lambda: {}, {})).post("/api/firstrun/pack", content=b"x", headers={"origin": "http://testserver"}).status_code == 404
+
+
+def _friends_pack(tmp_path):
+    from cloudpeak import datapack
+
+    from test_datapack import _data
+
+    return Path(datapack.export_pack(tmp_path / "pack.zip", "19", "latest", _data(tmp_path / "theirs"))["path"])
+
+
+def test_the_tray_imports_a_friends_pack_and_opens_the_panel_with_it(tmp_path, monkeypatch):
+    app, monitors = _app(tmp_path, monkeypatch, _steps([], fail={"icons"}))
+    app.data_dir = tmp_path / "mine"
+    app.firstrun.start()
+    assert app.view()["phase"] == "partial" and monitors == []
+    pack = _friends_pack(tmp_path)
+    app.pick_file = lambda: None  # the dialog cancelled: nothing happens
+    assert app.import_pack() is False and app.pack["state"] == "" and not app.data_dir.exists()
+    app.pick_file = lambda: str(pack)
+    assert app.import_pack() is True
+    assert (app.data_dir / "ext/blitz/bundle-19.json").exists() and app.phase == "ready" and monitors[-1].started == 1
+    assert app.pack["state"] == "done" and "16 个文件、2 行统计" in app.view()["pack"]["text"]
+    # again, with the panel up: it closes for the import and opens again
+    assert app.import_pack(pack) is True and monitors[0].stopped == 1 and monitors[-1].started == 1 and app.phase == "ready"
+    # a pack of another set: said, nothing changes, the panel stays
+    from test_datapack import _pack_with
+
+    assert app.import_pack(_pack_with(tmp_path, manifest={"set": "18"})) is False
+    assert app.pack["state"] == "failed" and "第 18 赛季" in app.pack["text"] and app.phase == "ready" and len(monitors) == 2
+
+
+def test_the_first_run_pages_upload_is_imported_and_its_temp_file_removed(tmp_path, monkeypatch):
+    app, monitors = _app(tmp_path, monkeypatch, _steps([], fail={"icons"}))
+    app.data_dir = tmp_path / "mine"
+    app.firstrun.start()
+    threads = []
+    monkeypatch.setattr(desktop.threading, "Thread", lambda target, args=(), **kw: threads.append((target, args)) or type("T", (), {"start": lambda self: None})())
+    assert app.upload_pack(_friends_pack(tmp_path).read_bytes()) is True
+    assert app.busy() and app.upload_pack(b"again") is False  # one at a time
+    target, args = threads[0]
+    tmp = args[0]
+    assert tmp.exists()
+    assert target(*args) is True and not tmp.exists() and app.phase == "ready" and app.busy() is False
+
+
+def test_the_tray_exports_the_pack_into_downloads_and_shows_it(tmp_path, monkeypatch):
+    from test_datapack import _data
+
+    shown = []
+    app, _ = _app(tmp_path, monkeypatch, _steps([]))
+    app.data_dir = _data(tmp_path / "mine")
+    app.reveal = shown.append
+    out = app.export_pack(tmp_path / "Downloads")
+    assert out is not None and out.exists() and shown == [out] and out.name.startswith("云巅教练数据包-第19赛季-")
+    assert app.pack["state"] == "done" and "导入数据包" in app.pack["text"]
+    app.data_dir = tmp_path / "empty"
+    assert app.export_pack(tmp_path / "Downloads") is None and "还没有第 19 赛季的数据" in app.pack["text"]
+
+
 def test_a_partial_fetch_waits_for_the_player_to_open_the_panel(tmp_path, monkeypatch):
     app, monitors = _app(tmp_path, monkeypatch, _steps([], fail={"icons"}))
     app.firstrun.start()
@@ -607,13 +690,15 @@ def test_a_fresh_full_view_ends_the_open_edge_and_starts_a_new_one_on_the_page_n
 def test_the_tray_menu_offers_the_full_view_the_update_a_new_fetch_the_self_test_and_quit():
     labels = [(i.cmd, i.label, i.enabled) for i in tray.menu_items()]
     assert labels[0] == (tray.OPEN, "打开全屏版", True) and labels[-1] == (tray.QUIT, "退出", True)
-    assert [i.cmd for i in tray.menu_items()] == [tray.OPEN, 0, tray.REFETCH, tray.SELFTEST, 0, tray.QUIT]
+    assert [i.cmd for i in tray.menu_items()] == [tray.OPEN, 0, tray.REFETCH, tray.EXPORT, tray.IMPORT, tray.SELFTEST, 0, tray.QUIT]
+    assert (tray.EXPORT, "导出数据包（发给取不到数据的朋友）", True) in labels and (tray.IMPORT, "导入数据包（朋友发来的）", True) in labels
     assert (tray.SELFTEST, "自检（开着对局时也查按窗口截图）", True) in labels
     assert tray.menu_items()[0].default and tray.UPDATE not in [i.cmd for i in tray.menu_items()]
     with_update = tray.menu_items("9.0.0")
     assert with_update[1].cmd == tray.UPDATE and with_update[1].label == "有新版本 9.0.0（下载安装包）"
     busy = {i.cmd: i.enabled for i in tray.menu_items(busy=True)}
     assert busy[tray.REFETCH] is False and busy[tray.OPEN] and busy[tray.QUIT] and busy[tray.SELFTEST]
+    assert busy[tray.EXPORT] is False and busy[tray.IMPORT] is False
 
 
 def test_the_trays_self_test_runs_the_apps_self_test_in_a_process_of_its_own_one_at_a_time(tmp_path, monkeypatch):
@@ -685,7 +770,7 @@ def test_the_app_says_how_to_open_and_quit_it_when_the_notification_area_did_not
             def start(self):
                 return started
 
-        return type("TrayModule", (), {"Tray": Tray, "OPEN": 1, "UPDATE": 2, "REFETCH": 3, "QUIT": 4, "SELFTEST": 5})
+        return type("TrayModule", (), {"Tray": Tray, "OPEN": 1, "UPDATE": 2, "REFETCH": 3, "QUIT": 4, "SELFTEST": 5, "EXPORT": 6, "IMPORT": 7})
 
     app.start_tray(stand_in(True, True))
     assert said == []

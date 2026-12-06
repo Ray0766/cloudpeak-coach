@@ -884,6 +884,32 @@ def cmd_icons(args: argparse.Namespace) -> None:
     _say("完成：" + have)
 
 
+# ---------------------------------------------------------------- data pack
+
+
+def cmd_pack(args: argparse.Namespace) -> None:
+    """数据包 (cloudpeak.datapack): export this set's fetched data into one zip, or import a friend's."""
+    from .datapack import PackError, describe, downloads_dir, export_pack, file_name, import_pack
+
+    cfg = load_config()
+    set_key = _set_key(args, cfg)
+    channel = args.channel or cfg["set"]["channel"]
+    try:
+        if args.action == "export":
+            out = Path(args.path) if args.path else downloads_dir() / file_name(set_key)
+            if out.is_dir():
+                out = out / file_name(set_key)
+            res = export_pack(out, set_key, channel)
+            _say(f"已导出 {res['files']} 个文件、{res['rows']} 行统计（{res['bytes'] / 1e6:.1f} MB）：{res['path']}")
+        else:
+            if not args.path:
+                _fail("要给数据包的路径：pack import <文件.zip>")
+            res = import_pack(Path(args.path), set_key, channel)
+            _say(f"已导入 {describe(res['made_at'])} 取的数据：{res['files']} 个文件、{res['rows']} 行统计。面板开着的话，关掉再开才用上")
+    except PackError as exc:
+        _fail(str(exc))
+
+
 # ---------------------------------------------------------------- autostart
 
 
@@ -1260,6 +1286,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--channel", choices=["pbe", "latest"], help="数据通道，默认取 config.yaml")
     add_set(p)
     p.set_defaults(func=cmd_icons)
+
+    p = sub.add_parser("pack", help="数据包：export 把取到的数据打成一个 zip（默认放进「下载」文件夹）发给取不到数据的朋友 / import <zip> 导入朋友发来的")
+    p.add_argument("action", choices=["export", "import"])
+    p.add_argument("path", nargs="?", help="export：存到哪（文件或文件夹）；import：数据包文件")
+    p.add_argument("--channel", choices=["pbe", "latest"], help="数据通道，默认取 config.yaml")
+    add_set(p)
+    p.set_defaults(func=cmd_pack)
 
     p = sub.add_parser("autostart", help="开机启动：install 安装 / remove 删除 / status 查看")
     p.add_argument("action", choices=["install", "remove", "status"])

@@ -168,6 +168,48 @@ def message_box(text: str, title: str = APP_TITLE) -> None:
         print(text, file=sys.stderr)
 
 
+def pick_pack_file(initial_dir: Path | None = None) -> str | None:
+    """Windows' own 打开 dialog for a data pack (*.zip), starting in ``initial_dir``; the chosen path, None when
+    cancelled. Modal, on the calling thread (which it makes a COM apartment for the dialog's shell parts)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    import ctypes.wintypes as wt
+
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [("lStructSize", wt.DWORD), ("hwndOwner", wt.HWND), ("hInstance", wt.HINSTANCE), ("lpstrFilter", wt.LPCWSTR),
+                    ("lpstrCustomFilter", wt.LPWSTR), ("nMaxCustFilter", wt.DWORD), ("nFilterIndex", wt.DWORD), ("lpstrFile", wt.LPWSTR),
+                    ("nMaxFile", wt.DWORD), ("lpstrFileTitle", wt.LPWSTR), ("nMaxFileTitle", wt.DWORD), ("lpstrInitialDir", wt.LPCWSTR),
+                    ("lpstrTitle", wt.LPCWSTR), ("Flags", wt.DWORD), ("nFileOffset", wt.WORD), ("nFileExtension", wt.WORD),
+                    ("lpstrDefExt", wt.LPCWSTR), ("lCustData", wt.LPARAM), ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", wt.LPCWSTR),
+                    ("pvReserved", ctypes.c_void_p), ("dwReserved", wt.DWORD), ("FlagsEx", wt.DWORD)]
+
+    buf = ctypes.create_unicode_buffer(1024)
+    filt = ctypes.create_unicode_buffer("云巅教练数据包 (*.zip)\0*.zip\0所有文件 (*.*)\0*.*\0\0")
+    ofn = OPENFILENAMEW()
+    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+    ofn.lpstrFilter = ctypes.cast(filt, wt.LPCWSTR)
+    ofn.lpstrFile = ctypes.cast(buf, wt.LPWSTR)
+    ofn.nMaxFile = len(buf)
+    ofn.lpstrInitialDir = str(initial_dir) if initial_dir else None
+    ofn.lpstrTitle = "选朋友发来的云巅教练数据包"
+    ofn.Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008  # EXPLORER | FILEMUSTEXIST | PATHMUSTEXIST | NOCHANGEDIR
+    ole32 = ctypes.windll.ole32
+    inited = ole32.CoInitializeEx(None, 0x2) in (0, 1)  # COINIT_APARTMENTTHREADED (S_OK, S_FALSE)
+    try:
+        ok = ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn))
+    finally:
+        if inited:
+            ole32.CoUninitialize()
+    return buf.value if ok and buf.value else None
+
+
+def reveal_file(path: Path) -> None:
+    """Open the folder of ``path`` in Explorer with the file selected."""
+    if sys.platform == "win32":
+        subprocess.Popen(["explorer", f"/select,{path}"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
 # ------------------------------------------------------------------ one server for the first run and the panel
 
 
@@ -352,9 +394,12 @@ class DesktopApp:
     """The running app: the tray, the server, the first run, the panel. ``run()`` returns when it is quit."""
 
     def __init__(self, cfg: dict[str, Any], *, open_view: bool = True, tray_icon: bool = True, log: Callable[[str], Any] | None = None,
-                 first_run: Any = None, full_view: FullView | None = None, popen: Callable[..., Any] = subprocess.Popen) -> None:
-        """``first_run`` (a firstrun.FirstRun), ``full_view`` and ``popen`` (the self-test's process) replace the real
-        ones (tests)."""
+                 first_run: Any = None, full_view: FullView | None = None, popen: Callable[..., Any] = subprocess.Popen,
+                 pick_file: Callable[[], str | None] | None = None, reveal: Callable[[Path], Any] = reveal_file,
+                 data_dir: Path | None = None) -> None:
+        """``first_run`` (a firstrun.FirstRun), ``full_view``, ``popen`` (the self-test's process), ``pick_file`` (the
+        打开 dialog for a data pack), ``reveal`` (Explorer on an exported pack) and ``data_dir`` replace the real ones
+        (tests)."""
         from . import firstrun
         from .config import DATA_DIR, HOME, LOGS_DIR
 
@@ -365,6 +410,11 @@ class DesktopApp:
         self.open_at_start = open_view
         self.tray_icon = tray_icon
         self.set_key = str(cfg["set"]["key"])
+        self.channel = str(cfg["set"]["channel"])
+        self.data_dir = Path(data_dir) if data_dir is not None else DATA_DIR
+        self.pick_file = pick_file or (lambda: pick_pack_file(self._downloads()))
+        self.reveal = reveal
+        self.pack: dict[str, Any] = {"state": "", "text": ""}  # the last export / import: choosing, working, done, failed
         self.host = str((cfg.get("server") or {}).get("host") or "127.0.0.1")
         self.port: int | None = None
         self.phase = "idle"  # idle, fetching (the first run's), starting, ready, error
@@ -377,9 +427,10 @@ class DesktopApp:
         self.popen = popen
         self.selftest_proc: Any = None
         self._lock = threading.Lock()
-        self.firstrun = first_run or firstrun.FirstRun(cfg, self.set_key, str(cfg["set"]["channel"]))
+        self.firstrun = first_run or firstrun.FirstRun(cfg, self.set_key, self.channel)
         self.firstrun.on_end = self._fetched
-        self.switch = Switch(firstrun.app(self.view, {"retry": self.firstrun.retry, "continue": self.start_panel}), keep=firstrun.ROUTES)
+        self.switch = Switch(firstrun.app(self.view, {"retry": self.firstrun.retry, "continue": self.start_panel},
+                                          upload=self.upload_pack), keep=firstrun.ROUTES)
         self.full = full_view or FullView(DATA_DIR / VIEW_PROFILE)
 
     # -- what the page and the tray see
@@ -397,10 +448,11 @@ class DesktopApp:
             phase = snap["phase"]
         else:
             phase = self.phase
-        return {**snap, "phase": phase, "error": self.error, "version": __version__, "home": str(self.home), "log": str(self.log_path)}
+        return {**snap, "phase": phase, "error": self.error, "version": __version__, "home": str(self.home), "log": str(self.log_path),
+                "pack": dict(self.pack)}
 
     def busy(self) -> bool:
-        return self.firstrun.phase == "fetching" or self.phase == "starting"
+        return self.firstrun.phase == "fetching" or self.phase == "starting" or self.pack.get("state") in ("choosing", "working")
 
     # -- actions (the tray's thread, the server's threads)
 
@@ -426,6 +478,106 @@ class DesktopApp:
         started = self.firstrun.start()
         self.open_view("setup", fresh=True)
         return started
+
+    # -- 数据包 (cloudpeak.datapack): the fetched data, for a friend whose network does not reach the sources
+
+    @staticmethod
+    def _downloads() -> Path:
+        from .datapack import downloads_dir
+
+        return downloads_dir()
+
+    def _pack_say(self, state: str, text: str, notify: bool = False) -> None:
+        self.pack = {"state": state, "text": text, "at": time.time()}
+        if text:
+            self.say(f"数据包：{text}")
+        if notify and self.tray is not None:
+            self.tray.notify("云巅教练数据包", text)
+
+    def export_pack(self, folder: Path | None = None) -> Path | None:
+        """托盘的「导出数据包」: this set's fetched data into a zip in the Downloads folder, shown in Explorer."""
+        from .datapack import PackError, export_pack, file_name
+
+        if self.busy():
+            return None
+        self._pack_say("working", "正在导出…")
+        out = Path(folder or self._downloads()) / file_name(self.set_key)
+        try:
+            res = export_pack(out, self.set_key, self.channel, self.data_dir)
+        except PackError as exc:
+            self._pack_say("failed", f"没导出：{exc}", notify=True)
+            return None
+        except Exception as exc:
+            self._pack_say("failed", f"没导出：{type(exc).__name__}: {exc}", notify=True)
+            return None
+        self._pack_say("done", f"已导出 {res['files']} 个文件（{res['bytes'] / 1e6:.0f} MB）到 {out}。把它发给朋友，"
+                               "朋友在托盘菜单点「导入数据包」选它", notify=True)
+        try:
+            self.reveal(out)
+        except OSError:
+            pass
+        return out
+
+    def import_pack(self, path: str | Path | None = None) -> bool:
+        """托盘的「导入数据包」 (``path`` None: the 打开 dialog): check the pack, close the panel, put the pack's data in,
+        open the panel."""
+        if self.busy():
+            return False
+        if path is None:
+            self._pack_say("choosing", "")
+            chosen = self.pick_file()
+            if not chosen:
+                self._pack_say("", "")
+                return False
+            path = chosen
+        self._pack_say("working", "正在检查数据包…")
+        return self._import(Path(path))
+
+    def upload_pack(self, data: bytes) -> bool:
+        """The first-run page's 「导入朋友发来的数据包」: the chosen file's bytes, imported on a thread of its own."""
+        import tempfile
+
+        if self.busy():
+            return False
+        self._pack_say("working", "正在检查数据包…")
+        fd, tmp = tempfile.mkstemp(prefix="cloudpeak-pack-", suffix=".zip")
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        threading.Thread(target=self._import, args=(Path(tmp), False), name="cloudpeak-pack", daemon=True).start()
+        return True
+
+    def _import(self, path: Path, keep: bool = True) -> bool:
+        """The import itself (the pack state is "working"); ``keep`` False: ``path`` is a temp file of ours, removed after."""
+        from .datapack import PackError, check_pack, describe, import_pack
+
+        try:
+            try:
+                check_pack(path, self.set_key, self.channel)
+            except PackError as exc:
+                self._pack_say("failed", f"没导入：{exc}", notify=True)
+                return False
+            self._pack_say("working", "正在导入…（面板先关一下）")
+            self._stop_panel()
+            with self._lock:
+                if self.phase in ("ready", "error"):
+                    self.phase = "idle"
+            try:
+                res = import_pack(path, self.set_key, self.channel, self.data_dir)
+            except Exception as exc:  # a pack checked a moment ago: the disk, a file in use
+                self._pack_say("failed", f"没导入完：{type(exc).__name__}: {exc}", notify=True)
+                if self.firstrun.have_setdata():
+                    self.start_panel()
+                return False
+            self._pack_say("done", f"已导入朋友 {describe(res['made_at'])} 取的数据：{res['files']} 个文件、{res['rows']} 行统计。"
+                                   "网络通了以后，托盘菜单「重新取数据」会换成最新的", notify=True)
+            self.start_panel()
+            return True
+        finally:
+            if not keep:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
 
     def run_selftest(self) -> bool:
         """托盘的「自检」: ``--selftest`` in a process of its own (selftest_command; its report, logs/selftest.txt,
@@ -526,6 +678,8 @@ class DesktopApp:
                                   actions={tray_mod.OPEN: self.open_view, tray_mod.UPDATE: self.open_download,
                                            # closing the panel waits for the live loop and the strip: not on the tray's thread
                                            tray_mod.REFETCH: lambda: threading.Thread(target=self.refetch, name="cloudpeak-refetch", daemon=True).start(),
+                                           tray_mod.EXPORT: lambda: threading.Thread(target=self.export_pack, name="cloudpeak-pack", daemon=True).start(),
+                                           tray_mod.IMPORT: lambda: threading.Thread(target=self.import_pack, name="cloudpeak-pack", daemon=True).start(),
                                            tray_mod.SELFTEST: self.run_selftest, tray_mod.QUIT: self.quit},
                                   state=lambda: (self.update.version if self.update is not None else None, self.busy()),
                                   show_icon=self.tray_icon)

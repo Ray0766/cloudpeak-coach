@@ -32,6 +32,8 @@
     li.failed .text { color: var(--bad); }
     #say { min-height: 24px; margin: 0 0 16px; }
     #say.bad { color: var(--bad); }
+    #packsay { margin: -8px 0 16px; }
+    #packsay.bad { color: var(--bad); }
     .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 20px; }
     button { font: inherit; font-weight: 700; padding: 8px 18px; border-radius: 8px; border: 1px solid transparent; background: var(--accent); color: #16141a; cursor: pointer; }
     button.plain { background: transparent; color: var(--text); border-color: var(--line); font-weight: 500; }
@@ -50,7 +52,10 @@
   <div class="buttons">
     <button id="retry" hidden>重试没成功的</button>
     <button id="go" class="plain" hidden>先打开面板（缺的那几块会是空的）</button>
+    <button id="pack" class="plain" hidden>导入朋友发来的数据包</button>
+    <input id="packfile" type="file" accept=".zip" hidden>
   </div>
+  <p id="packsay" hidden></p>
   <pre id="lines"></pre>
   <p class="foot" id="foot"></p>
 </main>
@@ -87,8 +92,10 @@
       fetching: '正在取数据…',
       done: '都取好了，正在打开面板…',
       starting: '正在打开面板…',
-      partial: '有几样没取到（见上面）。可以重试；也可以先打开面板，缺的那几块是空的，网络好了再从托盘图标的菜单「重新取数据」。',
-      failed: '没取到赛季数据，面板还打不开。检查网络后点「重试没成功的」。',
+      partial: '有几样没取到（见上面）。可以重试；也可以先打开面板，缺的那几块是空的，网络好了再从托盘图标的菜单「重新取数据」。'
+        + '连不上这些网站的话，可以请取到了数据的朋友从托盘菜单「导出数据包」发给你，再点「导入朋友发来的数据包」。',
+      failed: '没取到赛季数据，面板还打不开。检查网络后点「重试没成功的」；'
+        + '或者请取到了数据的朋友从托盘菜单「导出数据包」发给你，点「导入朋友发来的数据包」。',
       error: `面板没能打开：${v.error || ''}。可以再试一次；还不行就从托盘图标的菜单「退出」，看日志（下面写着在哪）。`,
     }[v.phase] || v.phase;
     $('say').textContent = say;
@@ -96,6 +103,13 @@
     $('retry').hidden = !['partial', 'failed'].includes(v.phase);
     $('go').hidden = !['partial', 'error'].includes(v.phase);
     $('go').textContent = v.phase === 'error' ? '再试一次打开面板' : '先打开面板（缺的那几块会是空的）';
+    const pack = v.pack || {};
+    const packBusy = ['choosing', 'working'].includes(pack.state);
+    $('pack').hidden = packBusy || !['partial', 'failed', 'error'].includes(v.phase);
+    $('packsay').hidden = !pack.text;
+    $('packsay').textContent = pack.text || '';
+    $('packsay').className = pack.state === 'failed' ? 'bad' : '';
+    if (packBusy) { $('retry').hidden = true; $('go').hidden = true; }
     $('foot').textContent = `版本 ${v.version || ''} · 数据和设置在 ${v.home || ''}` + (v.log ? ` · 日志 ${v.log}` : '');
   }
 
@@ -116,6 +130,25 @@
 
   $('retry').addEventListener('click', () => post('retry'));
   $('go').addEventListener('click', () => post('continue'));
+  $('pack').addEventListener('click', () => $('packfile').click());
+  $('packfile').addEventListener('change', async () => {
+    const file = $('packfile').files[0];
+    $('packfile').value = '';
+    if (!file || posting) return;
+    posting = true;
+    $('packsay').hidden = false;
+    $('packsay').className = '';
+    $('packsay').textContent = `正在读 ${file.name}…`;
+    try {
+      const res = await fetch('/api/firstrun/pack', { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        $('packsay').className = 'bad';
+        $('packsay').textContent = body.error || `没导入（${res.status}）`;
+      }
+    } catch (e) { /* the next poll shows the state */ }
+    posting = false;
+  });
   poll();
 </script>
 </body>
