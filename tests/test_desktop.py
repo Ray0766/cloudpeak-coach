@@ -142,6 +142,33 @@ def test_quit_asks_the_running_app_to_close_and_waits_for_it(tmp_path):
     assert desktop.quit_running(tmp_path, find=lambda title: next(seen), post=lambda h, m: posted.append(m) or True, sleep=lambda s: None) == 0
     assert posted == [tray.WM_CLOSE]
     assert desktop.quit_running(tmp_path, find=lambda title: 5, post=lambda h, m: True, wait_s=0.05, sleep=lambda s: None) == 1
+    # the window gone is not enough: the process too (its files stay open until it ends), waited for in what is left
+    waited = []
+    seen = iter([5, None])
+    assert desktop.quit_running(tmp_path, find=lambda title: next(seen), post=lambda h, m: True, sleep=lambda s: None,
+                                owner=lambda h: "proc", wait_end=lambda p, s: waited.append((p, s)) or True) == 0
+    assert waited and waited[0][0] == "proc" and 0 < waited[0][1] <= desktop.QUIT_WAIT_S
+    seen = iter([5, None])
+    assert desktop.quit_running(tmp_path, find=lambda title: next(seen), post=lambda h, m: True, sleep=lambda s: None,
+                                owner=lambda h: "proc", wait_end=lambda p, s: False) == 1
+    closed = []  # the window never goes: the handle is closed all the same
+    assert desktop.quit_running(tmp_path, find=lambda title: 5, post=lambda h, m: True, wait_s=0.05, sleep=lambda s: None,
+                                owner=lambda h: "proc", wait_end=lambda p, s: closed.append(s) or False) == 1 and closed == [0]
+    # tray.wait_process on a real process: a child of this test, still running, then ended
+    if sys.platform == "win32":
+        import ctypes
+
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            k32 = ctypes.WinDLL("kernel32")
+            k32.OpenProcess.restype = ctypes.c_void_p
+            assert tray.wait_process(k32.OpenProcess(0x00100000, False, child.pid), 0.05) is False
+            handle = k32.OpenProcess(0x00100000, False, child.pid)
+            child.kill()
+            assert tray.wait_process(handle, 5) is True
+        finally:
+            child.kill()
+            child.wait()
     assert desktop.parse_args(["--quit"]).quit and desktop.parse_args(["--no-view", "--no-tray"]).no_tray
 
 

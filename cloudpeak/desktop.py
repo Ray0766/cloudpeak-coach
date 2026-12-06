@@ -626,22 +626,34 @@ def hand_over(home: Path, find: Callable[[str], int | None] | None = None, post:
 
 
 def quit_running(home: Path, find: Callable[[str], int | None] | None = None, post: Callable[[int, int], bool] | None = None,
-                 wait_s: float = QUIT_WAIT_S, sleep: Callable[[float], Any] = time.sleep) -> int:
-    """``--quit``: ask the running app to end and wait for it. 0: it ended or none was running; 1: still running."""
+                 wait_s: float = QUIT_WAIT_S, sleep: Callable[[float], Any] = time.sleep,
+                 owner: Callable[[int], Any] | None = None, wait_end: Callable[[Any, float], bool] | None = None) -> int:
+    """``--quit``: ask the running app to end and wait for it. 0: it ended or none was running; 1: still running.
+
+    Ended means its process has ended, not only its hidden window: the window goes first and the process still holds
+    its files open for a moment after (measured 2026-12-06: 70 ms after the window, with the panel up), and the
+    uninstaller deletes the program files right after this returns; a file still open stays behind."""
     from . import tray
 
     find = find or tray.find_running
     post = post or tray.post
+    owner = owner or tray.owner_process
+    wait_end = wait_end or tray.wait_process
     hwnd = find(window_title(home))
     if not hwnd:
         return 0
+    proc = owner(hwnd)
     post(hwnd, tray.WM_CLOSE)
     t0 = time.monotonic()
-    while time.monotonic() - t0 < wait_s:
-        if not find(window_title(home)):
-            return 0
+    while find(window_title(home)):
+        if time.monotonic() - t0 >= wait_s:
+            if proc is not None:
+                wait_end(proc, 0)  # closes the handle
+            return 1
         sleep(0.2)
-    return 1
+    if proc is None:
+        return 0
+    return 0 if wait_end(proc, max(0.0, wait_s - (time.monotonic() - t0))) else 1
 
 
 # ------------------------------------------------------------------ the self-test (the app has no console for `doctor`)

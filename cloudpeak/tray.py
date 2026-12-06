@@ -128,6 +128,11 @@ if _IS_WINDOWS:
     _sh.Shell_NotifyIconW.argtypes = [wt.DWORD, ctypes.POINTER(_NOTIFYICONDATAW)]
     _k.GetModuleHandleW.argtypes = [wt.LPCWSTR]
     _k.GetModuleHandleW.restype = wt.HMODULE
+    _k.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    _k.OpenProcess.restype = wt.HANDLE
+    _k.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+    _k.WaitForSingleObject.restype = wt.DWORD
+    _k.CloseHandle.argtypes = [wt.HANDLE]
 
 _trays: dict[int, "Tray"] = {}
 
@@ -160,6 +165,27 @@ def post(hwnd: int, message: int) -> bool:
     if pid.value:
         _u.AllowSetForegroundWindow(pid.value)
     return bool(_u.PostMessageW(hwnd, message, 0, 0))
+
+
+def owner_process(hwnd: int) -> Any:
+    """A handle (SYNCHRONIZE) to the process that owns ``hwnd``, to wait for its end with ``wait_process``; None
+    when it cannot be had. Taken before the window is asked to close: while it is held, the process id is not reused."""
+    if not _IS_WINDOWS:
+        return None
+    pid = wt.DWORD()
+    _u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return None
+    return _k.OpenProcess(0x00100000, False, pid.value) or None  # SYNCHRONIZE
+
+
+def wait_process(handle: Any, timeout_s: float) -> bool:
+    """Wait up to ``timeout_s`` for the process of ``handle`` (owner_process) to end, then close the handle.
+    True: it ended."""
+    try:
+        return _k.WaitForSingleObject(handle, max(0, int(timeout_s * 1000))) == 0  # WAIT_OBJECT_0
+    finally:
+        _k.CloseHandle(handle)
 
 
 WM_CLOSE = _WM_CLOSE
