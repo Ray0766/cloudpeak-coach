@@ -1,0 +1,8 @@
+# What tools/build_app.py adds to requirements.txt in its own build environment: the packager. Pinned to the versions the
+# app was last built and checked with (2026-11-28, CPython 3.11.9 on Windows AMD64); not part of the app.
+altgraph==0.17.5
+pefile==2024.8.26
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+pywin32-ctypes==0.2.3
+setuptools==65.5.0

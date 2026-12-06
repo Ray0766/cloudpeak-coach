@@ -1,0 +1,1002 @@
+/* The panel: the full view (index.html) and the comp card it shares with the game strip (strip.html +
+   strip.css). Two themes as the system is set (app.css: color-scheme light dark): each token is
+   light-dark(LIGHT, DARK), the dark values as before; colour roles: accent = the target / its card, gold = first pick,
+   a star to complete, the roll level; blue = a unit of the card in the shop (buy) and another comp's card;
+   orange = roll; green = save / good / the next item; red = danger / contested. (style.css stays for the
+   review page.) */
+:root {
+  --bg: light-dark(#f3efe6, #12151c);
+  --panel: light-dark(#fdfcf9, #1a1f29);
+  --panel-2: light-dark(#f4f2ed, #222936);
+  --panel-3: light-dark(#ebe8e1, #283041);
+  --line: light-dark(#d8d3c8, #2f3747);
+  --text: light-dark(#1e222e, #e8ebf1);
+  --muted: light-dark(#5e6370, #9aa3b5);
+  --soft: light-dark(#363d4c, #cfd5e0);
+  --accent: light-dark(#8c6c22, #c9b37e);
+  --gold: light-dark(#a87814, #d6a53a);
+  --blue: light-dark(#2f6fc0, #4d8fd6);
+  --blue-text: light-dark(#1f5eab, #9cc3ef);
+  --green: light-dark(#2f8a5c, #4f9a74);
+  --green-text: light-dark(#1b7a4c, #6fc199);
+  --red: light-dark(#b6443d, #b5544f);
+  --red-text: light-dark(#b5352d, #e07a74);
+  --orange: light-dark(#b36a10, #e0a24a);
+  --warn: light-dark(#9e7010, #e0b25a);
+  --cost1: #8c96a8; --cost2: #3f9a5e; --cost3: #3d7cc9; --cost4: #a35bd1; --cost5: #d6a53a;
+  --hex-w: 100px; --hex-h: 115px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; line-height: 1.4; }
+button, input, select { font: inherit; }
+.muted { color: var(--muted); }
+.soft { color: var(--soft); }
+.gold-t { color: var(--gold); }
+.acc-t { color: var(--accent); }
+.blue-t { color: var(--blue-text); }
+.red-t { color: var(--red-text); }
+.green-t { color: var(--green-text); }
+.orange-t { color: var(--orange); }
+.warn-t { color: var(--warn); }
+.hot-t { color: var(--accent); font-weight: 700; }
+.hidden { display: none !important; }
+.nowrap { white-space: nowrap; }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.para { white-space: normal; overflow-wrap: anywhere; min-width: 0; }  /* a sentence: wraps, never cut */
+.block-error { color: var(--red-text); padding: 8px 0; }
+.empty { padding: 12px 0; }
+
+/* ---------- chips, buttons, portraits, icons ---------- */
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 6px; background: light-dark(rgb(224, 226, 229), #2b3343); border: 1px solid var(--line);
+  font-size: 13px; color: var(--text); white-space: nowrap; flex: none; }
+.chip.mini { font-size: 12px; padding: 0 7px; }
+.chip.gold { border-color: var(--gold); color: var(--gold); background: light-dark(rgba(214, 165, 58, 0.156), rgba(214, 165, 58, 0.12)); }
+.chip.acc { border-color: var(--accent); color: var(--accent); background: light-dark(rgba(201, 179, 126, 0.156), rgba(201, 179, 126, 0.12)); }
+.chip.blue { border-color: var(--blue); color: var(--blue-text); background: light-dark(rgba(77, 143, 214, 0.182), rgba(77, 143, 214, 0.14)); }
+.chip.red { border-color: var(--red); color: var(--red-text); background: light-dark(rgba(181, 84, 79, 0.182), rgba(181, 84, 79, 0.14)); }
+.chip.green { border-color: var(--green); color: var(--green-text); background: light-dark(rgba(79, 154, 116, 0.182), rgba(79, 154, 116, 0.14)); }
+.chip.orange { border-color: var(--orange); color: var(--orange); background: light-dark(rgba(224, 162, 74, 0.156), rgba(224, 162, 74, 0.12)); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.btn { display: inline-flex; align-items: center; gap: 4px; background: transparent; color: var(--accent); border: 1px solid var(--accent);
+  border-radius: 7px; padding: 2px 12px; font-size: 14px; cursor: pointer; white-space: nowrap; flex: none; }
+.btn:hover { background: light-dark(rgba(201, 179, 126, 0.156), rgba(201, 179, 126, 0.12)); }
+.btn.small { font-size: 12px; padding: 0 8px; border-radius: 6px; }
+.btn.ghost { color: var(--blue-text); border-color: var(--line); }
+.btn.solid { background: var(--accent); color: #15181f; font-weight: 700; }
+.btn[disabled] { opacity: 0.5; }
+
+.face { position: relative; display: inline-flex; flex: none; width: 32px; height: 32px; border-radius: 6px; border: 2px solid var(--cost1);
+  overflow: hidden; background: var(--panel-3); vertical-align: middle; align-items: center; justify-content: center; }
+.face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.face.c1 { border-color: var(--cost1); } .face.c2 { border-color: var(--cost2); } .face.c3 { border-color: var(--cost3); }
+.face.c4 { border-color: var(--cost4); } .face.c5 { border-color: var(--cost5); }
+.face.s20 { width: 20px; height: 20px; border-width: 1px; border-radius: 4px; }
+.face.s22 { width: 22px; height: 22px; border-width: 1px; border-radius: 4px; }
+.face.s24 { width: 24px; height: 24px; border-radius: 5px; }
+.face.s26 { width: 26px; height: 26px; border-radius: 5px; }
+.face.s28 { width: 28px; height: 28px; }
+.face.s30 { width: 30px; height: 30px; }
+.face.s32 { width: 32px; height: 32px; }
+.face.s36 { width: 36px; height: 36px; border-radius: 7px; }
+.face.s40 { width: 40px; height: 40px; border-radius: 7px; }
+.face.s44 { width: 44px; height: 44px; border-radius: 8px; }
+.face.s48 { width: 48px; height: 48px; border-radius: 8px; }
+.face.no-icon { width: auto; min-width: 32px; padding: 0 4px; }
+.face-name { font-size: 12px; white-space: nowrap; color: var(--text); }
+.face.dim img { filter: grayscale(0.85) brightness(0.6); }
+.face.dim.no-icon { opacity: 0.55; }
+.face.hit { box-shadow: 0 0 0 2px var(--blue), 0 0 10px rgba(77, 143, 214, 0.8); }
+.face.contest { box-shadow: 0 0 0 2px var(--red-text); }
+.face.carry { box-shadow: 0 0 0 2px var(--gold); }
+.fn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; }
+.ico { display: inline-block; flex: none; width: 24px; height: 24px; border-radius: 5px; border: 1px solid var(--line); background: light-dark(rgb(240, 241, 243), #10131a);
+  vertical-align: middle; object-fit: cover; }
+.ico.tiny { width: 18px; height: 18px; border-radius: 3px; }
+.ico.s20 { width: 20px; height: 20px; border-radius: 4px; }
+.ico.s22 { width: 22px; height: 22px; border-radius: 4px; }
+.ico.s24 { width: 24px; height: 24px; }
+.ico.s26 { width: 26px; height: 26px; }
+.ico.s28 { width: 28px; height: 28px; }
+.ico.s30 { width: 30px; height: 30px; border-radius: 6px; }
+.ico.s32 { width: 32px; height: 32px; border-radius: 6px; }
+.ico.s36 { width: 36px; height: 36px; border-radius: 7px; }
+.ico.s40 { width: 40px; height: 40px; border-radius: 7px; }
+.ico.s72 { width: 72px; height: 72px; border-radius: 12px; }
+.ico.core { border: 2px solid var(--gold); }
+.ico.next { box-shadow: 0 0 0 2px var(--green-text); }
+.ico.held { opacity: 0.4; }
+.ico-name { display: inline-block; font-size: 12px; padding: 0 5px; border: 1px solid var(--line); border-radius: 5px; color: var(--soft);
+  white-space: nowrap; flex: none; vertical-align: middle; }
+.ico-name.core { border-color: var(--gold); }
+.ico-name.next { border-color: var(--green-text); color: var(--green-text); }
+.faces { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
+/* a one-line list that does not fit ends in +N (core.js capRow); its label stays */
+.cap-row > .keep { flex: none; }
+.more-n { flex: none; align-self: center; font-size: 13px; color: var(--muted); padding: 0 4px; white-space: nowrap; cursor: help; }
+.alt-more { font-size: 14px; }
+
+/* ---------- sections and the fold ---------- */
+.sec { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: none; }
+.sec-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sec-title { white-space: nowrap; }
+.sec-right { margin-left: auto; color: var(--muted); font-size: 14px; white-space: nowrap; }
+.ref { color: var(--accent); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fold-tag { display: none; font-size: 12px; color: var(--blue-text); white-space: nowrap; }
+.sec.folded > .sec-body { display: none; }
+.sec.folded > .sec-head .fold-tag { display: inline; }
+.sec.folded > .sec-head { cursor: pointer; }
+.sec-body { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+.panel > .sec-head { font-size: 15px; color: var(--muted); font-weight: 600; letter-spacing: 1px; margin-bottom: 8px; }
+.panel > .sec-head .ref, .panel > .sec-head .sec-right { font-weight: 400; letter-spacing: 0; }
+.panel.folded > .sec-head { margin-bottom: 0; }
+.panel.folded { padding-top: 8px; padding-bottom: 8px; }  /* a folded block is one short title row: the column keeps room for the open ones */
+.panel.hot { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+
+/* ---------- full view: one screen, no scrollbar in a game ----------
+   These rules are the second screen's (2560 x 1360): one screen, columns of fixed widths, and what does not fit
+   folds. From 1800 to 2199px wide the one-screen block further down gives the columns widths in proportion to the
+   window. Outside ONE_SCREEN (core.js: 1800 - 2199 x at least 900, or at least 2200 x 1250) the flow block at the end
+   of this file takes over: the page scrolls, nothing folds or is cut, the columns reflow by width. */
+body.full { height: 100vh; overflow: hidden; background: var(--app-game-bg); background-attachment: fixed; }  /* the 云巅 picture, veiled */
+#app { height: 100vh; padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 12px; font-size: 17px; overflow: hidden; }
+.topbar { display: flex; align-items: center; gap: 14px; padding: 0 4px; min-width: 0; overflow: hidden; flex: none; min-height: 40px; }
+.topbar .phase { font-size: 15px; font-weight: 700; padding: 4px 14px; border-radius: 999px; background: var(--panel-3); border: 1px solid var(--line); white-space: nowrap; flex: none; }
+.topbar .phase.p-offer { background: light-dark(rgba(214, 165, 58, 0.208), rgba(214, 165, 58, 0.16)); border-color: var(--gold); color: var(--gold); }
+.topbar .phase.p-out { border-color: var(--red); color: var(--red-text); }
+.topbar .phase.p-planning, .topbar .phase.p-combat { border-color: light-dark(rgba(47, 138, 92, 0.4), rgba(79, 154, 116, 0.5)); color: var(--green-text); background: light-dark(rgba(47, 138, 92, 0.1), rgba(79, 154, 116, 0.12)); }
+.topbar .hud-pills { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.topbar .hud-pill { font-size: 13px; font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2);
+  color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.topbar .hud-pill.hud-gold { color: var(--gold); border-color: light-dark(rgba(170, 143, 60, 0.4), rgba(214, 180, 95, 0.35)); }
+.topbar .hud-pill.hud-hp { color: var(--green-text); }
+.topbar .hud-pill.hud-hp-mid { color: var(--orange); border-color: light-dark(rgba(196, 128, 30, 0.45), rgba(224, 162, 74, 0.45)); }
+.topbar .hud-pill.hud-hp-low { color: var(--red-text); border-color: var(--red); background: light-dark(rgba(181, 84, 79, 0.14), rgba(181, 84, 79, 0.18)); }
+/* In a live game, 实时教练 stays highlighted while secondary reference links stay quietly accessible */
+body.mode-game .topbar .top-nav .nav-item:not(.on), body.mode-offer .topbar .top-nav .nav-item:not(.on) { opacity: 0.72; }
+body.mode-game .topbar .top-nav .nav-item:not(.on):hover, body.mode-offer .topbar .top-nav .nav-item:not(.on):hover,
+body.mode-game .topbar .top-nav .nav-item:not(.on):focus-visible, body.mode-offer .topbar .top-nav .nav-item:not(.on):focus-visible { opacity: 1; }
+.topbar .t-item { font-size: 15px; color: var(--soft); flex: 0 1 auto; }
+.topbar .grow { flex: 1 1 auto; }
+/* the game page's bar is the app's (nav.js appBar, app.css .appbar): from edge to edge over the columns, as on every page */
+#app > .topbar.appbar { margin: -12px -16px 0; }
+#app > .old-program { margin: 0 -16px; }
+.topbar .t-link { font-size: 14px; color: var(--blue-text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; text-decoration: none; flex: none; }
+/* the readings this game has not given (app.js readingsChips) */
+.topbar .chip.unread { font-size: 15px; font-weight: 700; padding: 3px 12px; white-space: nowrap; flex: none; }
+.topbar .chip.derived { font-size: 13px; color: var(--soft); white-space: nowrap; flex: 0 1 auto; }
+/* the data stopped (core.js staleReason / staleLine): one red line over the columns says what stopped and since when,
+   and everything under it - the call, the alternatives, the shop, the card, the opponents, the offer's cards - is
+   dimmed as the strip greys its advice (strip.css .strip.stale); the buttons still work (they act on the plan) */
+.stale-banner { flex: none; padding: 8px 18px; border-radius: 10px; background: var(--red); color: #fff; font-size: 22px; font-weight: 800; line-height: 1.35;
+  box-shadow: 0 0 0 2px light-dark(rgba(188, 50, 42, 0.55), rgba(224, 122, 116, 0.55)); }
+body.stale .cols { opacity: 0.4; filter: grayscale(0.8); }
+
+.cols { display: grid; gap: 14px; min-height: 0; min-width: 0; flex: 1 1 auto; }
+.cols.game { grid-template-columns: 540px minmax(0, 1fr) 640px; }
+.cols.offer { grid-template-columns: minmax(0, 1fr) 640px; }
+.cols.nogame { grid-template-columns: 1150px minmax(0, 1fr); }
+.col { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; overflow: hidden; }
+.card-area { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+
+/* the econ call: the primary live coach commander on the screen */
+.call-panel { border-left: 4px solid var(--gold); background: light-dark(linear-gradient(135deg, rgba(214, 165, 58, 0.08), var(--panel) 55%), linear-gradient(135deg, rgba(214, 180, 95, 0.11), var(--panel) 58%)); }
+.call-panel.tone-save { border-left-color: var(--green); background: light-dark(linear-gradient(135deg, rgba(47, 138, 92, 0.08), var(--panel) 55%), linear-gradient(135deg, rgba(79, 154, 116, 0.12), var(--panel) 58%)); }
+.call-panel.tone-level { border-left-color: var(--gold); }
+.call-panel.tone-roll, .call-panel.tone-hot { border-left-color: var(--orange); background: light-dark(linear-gradient(135deg, rgba(224, 162, 74, 0.12), var(--panel) 55%), linear-gradient(135deg, rgba(224, 162, 74, 0.14), var(--panel) 58%)); }
+.call-panel.tone-allin, .call-panel.tone-danger { border-left-color: var(--red-text); background: light-dark(linear-gradient(135deg, rgba(181, 84, 79, 0.12), var(--panel) 55%), linear-gradient(135deg, rgba(181, 84, 79, 0.16), var(--panel) 58%)); }
+.call-panel > .sec-head .sec-title { color: var(--text); font-weight: 800; }
+.call-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.verb { display: inline-flex; align-items: center; flex: none; font-size: 22px; font-weight: 800; padding: 2px 14px; border-radius: 8px; border: 2px solid var(--line); line-height: 1.3; }
+.verb.tone-roll { color: var(--orange); border-color: var(--orange); background: light-dark(rgba(224, 162, 74, 0.208), rgba(224, 162, 74, 0.16)); }
+.verb.tone-allin { color: #fff; border-color: var(--red-text); background: var(--red); }
+.verb.tone-level { color: var(--accent); border-color: var(--accent); background: light-dark(rgba(201, 179, 126, 0.208), rgba(201, 179, 126, 0.16)); }
+.verb.tone-save { color: var(--green-text); border-color: var(--green); background: light-dark(rgba(79, 154, 116, 0.208), rgba(79, 154, 116, 0.16)); }
+.call-action { font-size: 34px; font-weight: 800; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; }
+.call-action.tone-roll { color: var(--orange); } .call-action.tone-allin { color: var(--red-text); }
+.call-action.tone-level { color: var(--accent); } .call-action.tone-save { color: var(--green-text); }
+.call-sit { font-size: 19px; color: var(--soft); }
+.call-lines { display: flex; flex-direction: column; gap: 5px; font-size: 15px; color: var(--soft); }
+.bullet::before { content: '· '; color: var(--muted); }
+.bullet.hot-t { color: var(--accent); font-weight: 600; }
+.bullet.call-alert { padding: 5px 10px; border-radius: 8px; border-left: 3px solid var(--gold); background: light-dark(rgba(214, 165, 58, 0.14), rgba(214, 165, 58, 0.12)); color: var(--text); font-weight: 600; }
+.bullet.call-alert::before { content: none; }
+.bullet.call-alert.t-hot { border-left-color: var(--orange); background: light-dark(rgba(224, 162, 74, 0.18), rgba(224, 162, 74, 0.14)); color: light-dark(rgb(132, 72, 6), rgb(248, 206, 128)); }
+.bullet.call-alert.t-red { border-left-color: var(--red-text); background: light-dark(rgba(181, 84, 79, 0.16), rgba(181, 84, 79, 0.16)); color: var(--red-text); }
+.bullet.call-alert.t-good { border-left-color: var(--green-text); background: light-dark(rgba(79, 154, 116, 0.16), rgba(79, 154, 116, 0.14)); color: var(--green-text); }
+.bullet.f9-line { font-size: 14px; color: var(--muted); }
+.bullet.f9-line.green-t { color: var(--green-text); }
+.call-wait { font-size: 18px; }
+.call-panel.compact .call-action { font-size: 28px; }
+.call-panel.compact .verb { font-size: 19px; }
+.call-panel.compact .call-sit { font-size: 17px; }
+
+/* shop mirror: full portrait grid when hits are present, compact one-line strip when none so urgent blocks stay open */
+.shop-panel.has-hits { border-color: light-dark(rgba(45, 118, 198, 0.5), rgba(77, 143, 214, 0.55)); }
+.shop-panel.shop-quiet { padding: 9px 14px; }
+.shop-panel.shop-quiet > .sec-head { margin-bottom: 5px; }
+.shop-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.slot { border: 2px solid var(--line); border-radius: 10px; padding: 8px 4px 6px; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  background: var(--panel-2); min-width: 0; }
+.slot .nm { font-size: 16px; font-weight: 600; max-width: 100%; }
+.slot .tag { font-size: 14px; line-height: 1.2; max-width: 100%; min-height: 1.2em; }
+.slot.other { opacity: 0.42; }
+.shop-panel.shop-quiet .shop-grid { gap: 6px; }
+.shop-panel.shop-quiet .slot { border-width: 1px; border-radius: 7px; padding: 4px 4px; opacity: 0.62; }
+.shop-panel.shop-quiet .slot .face, .shop-panel.shop-quiet .slot .tag { display: none; }
+.shop-panel.shop-quiet .slot .nm { font-size: 13px; font-weight: 500; }
+.slot.target { border-color: var(--blue); background: light-dark(rgba(77, 143, 214, 0.208), rgba(77, 143, 214, 0.16)); }
+.slot.target .tag { color: var(--blue-text); }
+.slot.completes { border-color: var(--gold); background: light-dark(rgba(214, 165, 58, 0.208), rgba(214, 165, 58, 0.16)); }
+.slot.completes .tag { color: var(--gold); }
+
+#app .go { color: var(--orange); font-weight: 700; font-size: 17px; }
+#app .ok { color: var(--green-text); font-weight: 700; }
+#app .opt { color: var(--muted); font-size: 16px; }
+.hot { color: var(--accent); font-weight: 600; }
+.carousel-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 16px; }
+.cp-item { display: inline-flex; align-items: center; gap: 6px; }
+.armory-row, .craft-opt { display: flex; align-items: center; gap: 8px; font-size: 16px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.armory-row.top b { color: var(--gold); }
+.craft-opt.wait { opacity: 0.7; }
+.craft-alt { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--soft); min-width: 0; }
+.arrow { color: var(--muted); }
+
+/* alternatives */
+.alt { display: flex; flex-direction: column; gap: 5px; padding: 10px 0; border-top: 1px dashed var(--line); min-width: 0; }
+.alt:first-child { border-top: none; padding-top: 2px; }
+.alt.viewing { background: light-dark(rgba(77, 143, 214, 0.104), rgba(77, 143, 214, 0.08)); border-radius: 8px; }
+.alt-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.alt-name { font-size: 19px; font-weight: 700; flex: 1 1 auto; }
+.alt-chips { gap: 6px; }
+.alt-chips .avg { font-size: 14px; white-space: nowrap; }
+.alt-head .acts { margin-left: auto; display: flex; gap: 6px; flex: none; }
+.alt-faces { flex-wrap: nowrap; overflow: hidden; }
+.alt-why { font-size: 14px; color: var(--soft); display: flex; gap: 6px; flex-wrap: wrap; }
+.why-tag { padding: 0 8px; border-radius: 5px; background: light-dark(rgba(28, 34, 52, 0.034), rgba(255, 255, 255, 0.04)); border: 1px solid var(--line); white-space: nowrap; line-height: 1.5; }
+.why-tag.items { color: var(--blue-text); border-color: rgba(77, 143, 214, 0.55); cursor: help; }
+.why-tag.red-t { color: var(--red-text); border-color: rgba(181, 84, 79, 0.6); }
+
+/* 装备 (app.js gearPanel): one action a line, its kind in a small coloured tag (做 make, 挪 move, 闲 nobody wears it,
+   远 out of reach), with icons inline so the player scans it in under a second */
+.gear-act { display: flex; align-items: center; gap: 7px; font-size: 14px; line-height: 1.4; min-width: 0; }
+.gear-k { flex: none; font-size: 12px; font-weight: 700; line-height: 1.4; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line); align-self: flex-start; margin-top: 1px; }
+.gear-body { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex: 1 1 auto; min-width: 0; }
+.gear-name { font-weight: 700; color: var(--text); }
+.gear-who { color: var(--soft); font-weight: 600; }
+.gear-main { font-size: 12px; font-weight: 700; color: var(--gold); background: light-dark(rgba(214, 165, 58, 0.16), rgba(214, 165, 58, 0.14)); border-radius: 4px; padding: 0 5px; }
+.gear-hint { font-size: 12px; }
+.ico.gear-need { opacity: 0.72; border-style: dashed; border-color: var(--gold); }
+.gear-act.k-make { padding: 4px 7px; border-radius: 7px; background: light-dark(rgba(47, 138, 92, 0.08), rgba(79, 154, 116, 0.10)); border-left: 3px solid var(--green); }
+.gear-act.k-move { padding: 4px 7px; border-radius: 7px; background: light-dark(rgba(45, 118, 198, 0.08), rgba(77, 143, 214, 0.10)); border-left: 3px solid var(--blue); }
+.gear-act.k-make .gear-k { color: var(--green-text); border-color: var(--green); background: light-dark(rgba(79, 154, 116, 0.182), rgba(79, 154, 116, 0.14)); }
+.gear-act.k-move .gear-k { color: var(--blue-text); border-color: var(--blue); background: light-dark(rgba(77, 143, 214, 0.182), rgba(77, 143, 214, 0.14)); }
+.gear-act.k-idle .gear-k { color: var(--orange); border-color: var(--orange); background: light-dark(rgba(224, 162, 74, 0.156), rgba(224, 162, 74, 0.12)); }
+.gear-act.k-keep .gear-k { color: var(--gold); border-color: var(--gold); background: light-dark(rgba(214, 180, 95, 0.156), rgba(214, 180, 95, 0.12)); }
+.gear-act.k-spare, .gear-act.k-note { color: var(--muted); }
+.gear-act.k-spare .gear-body { flex-wrap: nowrap; align-items: flex-start; }
+.gear-act.k-spare .gear-ico { margin-top: 1px; }
+.gear-act.k-spare .gear-body > span:last-child { min-width: 0; flex: 1 1 0; }
+.gear-act.k-note { font-size: 13px; }
+.gear-ico { flex: none; display: inline-flex; align-items: center; gap: 3px; align-self: center; }
+.gear-act.k-far { color: var(--muted); }
+.gear-act.k-far .gear-k { color: var(--muted); }
+.gear-more { font-size: 13px; cursor: help; }
+/* 羁绊天梯 (app.js ladderPanel; on the offer page also on its card): text only */
+.ladder-mine { font-size: 16px; color: var(--soft); }
+.ladder-comp { font-size: 15px; }
+.ladder-comp::before { content: '· '; color: var(--muted); }
+
+/* field swaps (app.js fieldPanel): high-visibility immediate board moves */
+.field-panel { border-left: 3px solid var(--green); }
+.field-row { gap: 6px 8px; }
+.field-k { font-size: 12px; font-weight: 800; padding: 1px 7px; border-radius: 5px; border: 1px solid var(--line); }
+.field-k.up { border-color: var(--green); background: light-dark(rgba(47, 138, 92, 0.14), rgba(79, 154, 116, 0.16)); }
+.field-k.down { border-color: var(--red); background: light-dark(rgba(181, 84, 79, 0.12), rgba(181, 84, 79, 0.16)); }
+
+/* opponents: sized, truncated columns + live scout intel pills */
+.lobby { font-size: 14px; color: var(--soft); }
+.lobby-intel { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.intel-tag { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--soft); }
+.intel-tag.warn { color: light-dark(rgb(148, 86, 12), rgb(244, 194, 108)); border-color: light-dark(rgba(196, 128, 30, 0.45), rgba(224, 162, 74, 0.45)); background: light-dark(rgba(224, 162, 74, 0.14), rgba(224, 162, 74, 0.13)); }
+.intel-tag.danger { color: var(--red-text); border-color: light-dark(rgba(181, 84, 79, 0.5), rgba(224, 122, 116, 0.55)); background: light-dark(rgba(181, 84, 79, 0.12), rgba(181, 84, 79, 0.16)); }
+.strength { font-size: 16px; font-weight: 600; }
+table.opp { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 15px; }
+table.opp col.oc-name { width: 140px; } table.opp col.oc-hp { width: 92px; } table.opp col.oc-rank { width: 62px; }
+table.opp.compact col.oc-name { width: 112px; } table.opp.compact col.oc-hp { width: 116px; }
+table.opp td { padding: 6px 6px; border-top: 1px solid light-dark(rgba(176, 172, 162, 0.7), rgba(47, 55, 71, 0.7)); vertical-align: middle; overflow: hidden; }
+table.opp.compact td { padding: 3px 6px; }
+table.opp tr.me td { background: light-dark(rgba(201, 179, 126, 0.13), rgba(201, 179, 126, 0.10)); }
+table.opp tr.next td:first-child { box-shadow: inset 3px 0 0 var(--red-text); }
+table.opp td.nm { font-weight: 700; }
+.next-tag { display: block; font-size: 12px; color: var(--red-text); font-weight: 400; }
+/* the next fight (app.js oppPanel, view.nextfoe): the odds' three tiers in colour, the line over the table */
+.next-tag.t-win, .nextfoe.t-win { color: var(--green-text); }
+.next-tag.t-even, .nextfoe.t-even { color: var(--orange); }
+.next-tag.t-lose, .nextfoe.t-lose { color: var(--red-text); }
+.nextfoe { font-size: 14px; margin-bottom: 4px; }
+.carousel-kind { font-size: 13px; margin-bottom: 4px; }
+table.opp td.hp { white-space: nowrap; }
+table.opp td.hp .num { display: inline-block; width: 28px; text-align: right; margin-right: 6px; font-variant-numeric: tabular-nums; }
+.hpbar { display: inline-block; vertical-align: middle; width: 46px; height: 6px; border-radius: 3px; background: light-dark(rgb(224, 226, 229), #2b3343); overflow: hidden; }
+table.opp.compact .hpbar { width: 70px; }
+.hpbar i { display: block; height: 100%; background: var(--green-text); }
+.hpbar i.mid { background: var(--orange); } .hpbar i.low { background: var(--red-text); }
+table.opp td.rk { font-size: 13px; white-space: nowrap; }
+table.opp .comp { font-size: 14px; color: var(--soft); }
+/* the units' stars sit in the row's top padding (the row clips its overflow: a long board is cut, +N) */
+table.opp .units { display: flex; gap: 2px; flex-wrap: nowrap; overflow: hidden; padding-top: 9px; }
+.su { position: relative; display: inline-flex; flex: none; }
+.su .st { position: absolute; top: -7px; left: 50%; transform: translateX(-50%); font-size: 12px; line-height: 1; color: #f0c45a; text-shadow: 0 0 2px #000, 0 0 2px #000; letter-spacing: -2px; white-space: nowrap; }
+.su .up { position: absolute; right: -2px; bottom: -2px; font-size: 12px; line-height: 1; color: var(--green-text); font-weight: 800; text-shadow: 0 0 2px #000; }
+.small-faces table.opp .face.s26 { width: 22px; height: 22px; }
+.no-boards table.opp .units { display: none; }  /* the one-screen fold: each player's comp named, its board left out */
+.tight table.opp td { padding: 2px 6px; }
+
+/* ---------- the comp card ----------
+   A stats site's comp detail: the augments in a row, the head (the chips and the copy / action buttons, the name
+   and its tier letter centred), then the trait badges | the board | the carries' builds, the boxes under them.
+   The card is its own size container: its columns and its hexes follow its own width (the @container ccard
+   blocks), so the board is never wider than the card wherever it is drawn. A hex is as wide as fits:
+   the board is 8.54 hexes wide (7 hexes, 6 gaps of 0.16 hex, half a hex + gap for the shifted rows), next
+   to the side columns (--hex-pad), capped per size (xl 100px, l 92px, m 64px). The strip's 's' card keeps
+   its fixed hexes (strip.css). Palette: the stats site's dark card, line, hex fill and gold. */
+.ccard { --cd-bg: light-dark(rgb(253, 252, 249), rgb(22, 27, 39)); --cd-line: light-dark(rgb(222, 217, 207), rgb(42, 46, 58));
+  --cd-panel: light-dark(rgb(244, 241, 235), rgb(31, 34, 44)); --cd-hex: light-dark(rgb(230, 227, 220), rgb(35, 35, 39));
+  --cd-edge: light-dark(rgb(196, 192, 182), rgb(66, 66, 84)); --cd-gold: light-dark(rgb(168, 128, 40), rgb(203, 180, 108));
+  --cd-text: light-dark(rgb(30, 34, 46), rgb(229, 234, 243)); --cd-muted: light-dark(rgb(94, 99, 112), rgb(163, 166, 173)); --hex-max: 92px; --item: 34px; --aug: 44px;
+  background: var(--cd-bg); border: 1px solid var(--cd-line); border-radius: 14px; padding: 14px 18px; color: var(--cd-text);
+  display: flex; flex-direction: column; gap: 11px; min-height: 0; min-width: 0; height: 100%; overflow: hidden; }
+.ccard > * { flex: none; }
+.ccard:not(.size-s) { container: ccard / inline-size; }
+.ccard.view-alt { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue) inset; }
+.ccard .btn { border-radius: 6px; }
+.ccard .btn.solid { background: linear-gradient(180deg, rgb(226, 199, 120), rgb(196, 166, 86)); color: #16141a; border-color: transparent; }
+
+/* the augments: compact labelled strip below the board (the one-screen fold drops names first) */
+.cc-augs { gap: 0; }
+.cc-augs > .sec-head { display: none; color: var(--muted); font-size: 14px; }
+.cc-augs.folded > .sec-head { display: flex; }
+.cc-aug-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--cd-line); border-radius: 11px;
+  background: light-dark(rgba(28, 34, 52, 0.025), rgba(255, 255, 255, 0.018)); }
+.cc-aug-lab { font-size: 13px; font-weight: 700; color: var(--cd-muted); white-space: nowrap; flex: none; }
+.cc-aug-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px clamp(8px, 1.8cqw, 20px); flex: 1 1 auto; min-width: 0; }
+.cc-aug { position: relative; display: inline-flex; flex-direction: column; align-items: center; gap: 3px; width: calc(var(--aug) + 18px); padding: 2px 0;
+  border-radius: 10px; cursor: help; outline: 0; }
+.cc-aug:hover, .cc-aug:focus-visible { background: light-dark(rgba(28, 34, 52, 0.043), rgba(255, 255, 255, 0.05)); }
+/* the icons have a black square behind the art: lighten melts it into the card (the reference's have none) */
+.cc-aug-ico { width: var(--aug); height: var(--aug); object-fit: contain; display: block; mix-blend-mode: lighten; }
+.cc-aug-name { font-size: 12px; line-height: 1.25; color: var(--cd-muted); text-align: center; overflow-wrap: anywhere; }
+.cc-aug-txt { min-height: var(--aug); display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; line-height: 1.25; padding: 2px 4px;
+  border: 1px solid var(--cd-edge); border-radius: 10px; overflow-wrap: anywhere; width: 100%; }
+/* the glow behind the icon (a filter on the icon would keep its black square) */
+.cc-aug.offered { background: radial-gradient(circle at 50% calc(var(--aug) / 2 + 2px), light-dark(rgba(240, 196, 90, 0.5), rgba(240, 196, 90, 0.55)), transparent calc(var(--aug) * 0.75)); }
+.cc-aug.offered .cc-aug-name, .cc-aug.offered .cc-aug-txt { color: var(--gold); font-weight: 700; border-color: var(--gold); }
+.cc-aug-flag { position: absolute; top: -3px; right: 2px; font-size: 12px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 4px;
+  background: var(--cd-gold); color: #16141a; }
+.cc-aug.picked .cc-aug-flag { background: var(--green); color: #fff; }
+.cc-aug-none { text-align: center; }
+.aug-bare .cc-aug-name { display: none; }
+.aug-bare .cc-aug { width: auto; }
+/* the augment's tooltip (one node on the page, shown on hover / focus) */
+.cc-tip { position: fixed; z-index: 90; left: 0; top: 0; max-width: min(340px, calc(100vw - 16px)); background: light-dark(rgb(242, 242, 243), rgb(17, 18, 22)); border: 1px solid light-dark(rgb(214, 209, 198), rgb(60, 62, 70));
+  border-radius: 10px; padding: 12px 14px; box-shadow: 0 14px 34px light-dark(rgba(40, 44, 60, 0.154), rgba(0, 0, 0, 0.55)); color: light-dark(rgb(36, 42, 52), rgb(229, 234, 243)); font-size: 13px; line-height: 1.5; pointer-events: none; }
+.cc-tip[hidden] { display: none; }
+.cc-tip-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 6px; }
+.cc-tip-name { font-size: 17px; }
+.cc-tip-ico { width: 32px; height: 32px; border-radius: 6px; mix-blend-mode: lighten; flex: none; }
+.cc-tip-tag { font-size: 12px; line-height: 1.3; padding: 1px 6px; border: 1px solid light-dark(rgb(214, 209, 198), rgb(90, 92, 100)); border-radius: 4px; color: light-dark(rgb(59, 64, 77), rgb(196, 200, 210)); }
+.cc-tip-tag.l-S { color: var(--gold); border-color: rgba(214, 165, 58, 0.6); }  /* the tier's tag: app.css .tier-tag */
+.cc-tip-desc { color: light-dark(rgb(52, 58, 72), rgb(204, 208, 218)); }
+.cc-tip-rounds { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 12px; }
+.cc-tip-round { border: 1px solid light-dark(rgb(214, 209, 198), rgb(90, 92, 100)); border-radius: 4px; padding: 0 6px; }
+.cc-tip-flags { margin-top: 6px; color: var(--gold); font-size: 12px; }
+
+/* the head: the chips left, the copy icon and the actions right, the name and its tier letter centred under them */
+.cc-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "chips acts" "title title"; align-items: center; gap: 6px 12px; min-width: 0; }
+.cc-chips { grid-area: chips; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.cc-title { grid-area: title; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
+.cc-head .acts { grid-area: acts; justify-self: end; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; min-width: 0; }
+.cc-name { font-size: 28px; font-weight: 800; letter-spacing: 0.5px; }
+.ccard:not(.size-s) .cc-name { font-size: clamp(20px, calc(12px + 1.3cqw), 28px); }
+.cc-tier { flex: none; font-size: 14px; font-weight: 800; line-height: 1; padding: 5px 8px; border-radius: 5px; color: light-dark(rgb(140, 97, 33), rgb(208, 147, 56)); background: light-dark(rgba(208, 147, 56, 0.208), rgba(208, 147, 56, 0.16)); }
+.cc-tier.t-S { color: light-dark(rgb(152, 22, 30), rgb(239, 143, 149)); background: light-dark(rgba(223, 32, 44, 0.195), rgba(239, 143, 149, 0.15)); }
+.cc-tier.t-A { color: light-dark(rgb(159, 109, 15), rgb(241, 194, 106)); background: light-dark(rgba(241, 194, 106, 0.195), rgba(241, 194, 106, 0.15)); }
+.cc-tier.t-B { color: light-dark(rgb(43, 130, 98), rgb(132, 205, 178)); background: light-dark(rgba(132, 205, 178, 0.182), rgba(132, 205, 178, 0.14)); }
+.cc-tier.t-C { color: light-dark(rgb(31, 76, 142), rgb(140, 176, 230)); background: light-dark(rgba(46, 111, 209, 0.182), rgba(140, 176, 230, 0.14)); }
+.cc-tier.t-D { color: light-dark(rgb(81, 83, 94), rgb(170, 172, 182)); background: rgba(170, 172, 182, 0.14); }
+.cc-stat { font-size: 15px; white-space: nowrap; }
+.cc-copy { width: 32px; height: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; border-radius: 7px;
+  border: 1px solid transparent; background: none; cursor: pointer; }
+.cc-copy:hover { border-color: var(--cd-line); background: light-dark(rgba(28, 34, 52, 0.051), rgba(255, 255, 255, 0.06)); }
+.cc-copy-ico { position: relative; width: 12px; height: 15px; margin: 4px 0 0 4px; border: 1.6px solid var(--cd-text); border-radius: 2px;
+  background: linear-gradient(var(--cd-text), var(--cd-text)) 2px 3px / 5px 1.4px no-repeat, linear-gradient(var(--cd-text), var(--cd-text)) 2px 7px / 5px 1.4px no-repeat; }
+.cc-copy-ico::before { content: ''; position: absolute; left: -5.6px; top: -5.6px; width: 9px; height: 12px; border-left: 1.6px solid var(--cd-text); border-top: 1.6px solid var(--cd-text);
+  border-top-left-radius: 2px; }
+.copy-status { font-size: 12px; color: var(--green-text); white-space: normal; max-width: 15em; }
+.copy-status:empty { display: none; }
+.cc-sub { display: flex; flex-direction: column; gap: 5px; font-size: 15px; min-width: 0; }
+/* a hero augment's comp (card.js needsHeroLine) and a build off its unit's usual role (card.js buildsCol) */
+.cc-needs { font-size: 14px; line-height: 1.4; color: var(--cd-muted, var(--muted)); }
+.cc-needs.warn { color: var(--orange); }
+.cc-needs.held { color: var(--green-text); }
+.cc-offrole { font-size: 13px; line-height: 1.35; color: var(--orange); margin-top: 4px; }
+.ccard.no-offrole .cc-offrole { display: none; }
+/* utility fills (card.js fillsBlock / shownItems; compcard.utility_onto, Ray 2026-12-05): the item a fill adds is
+   outlined blue (gold is a core item, green the next one) on the board, in the build and on the strip; one line per fill
+   under the builds (folded before the off-role notes) */
+.cc-fills { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; min-width: 0; }
+.cc-fill { display: flex; align-items: center; gap: 5px; font-size: 13px; line-height: 1.35; min-width: 0; color: var(--cd-muted, var(--muted)); }
+.cc-fill > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.ccard.no-fills .cc-fills { display: none; }
+.chip.fill { border-color: var(--blue); color: var(--blue-text); background: light-dark(rgba(77, 143, 214, 0.182), rgba(77, 143, 214, 0.14)); flex: none; }
+.ico.cc-item.fill { border: 2px solid var(--blue); }
+.hex-items .ico.tiny.fill { border: 2px solid var(--blue); }
+.s-row .ico.fill { box-shadow: 0 0 0 2px var(--blue); }
+.sub-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sub-line.status { padding: 6px 11px; border-radius: 8px; border-left: 3px solid var(--blue); background: light-dark(rgba(45, 118, 198, 0.08), rgba(77, 143, 214, 0.10)); color: var(--cd-text); font-weight: 600; }
+.sub-line.status.warn-t, .sub-line.status.s-behind, .sub-line.status.s-locked { border-left-color: var(--orange); background: light-dark(rgba(224, 162, 74, 0.15), rgba(224, 162, 74, 0.14)); color: light-dark(rgb(126, 72, 8), rgb(246, 206, 132)); }
+.sub-line.status.s-switched { border-left-color: var(--green); background: light-dark(rgba(47, 138, 92, 0.11), rgba(79, 154, 116, 0.14)); }
+.sub-line.uses-line { font-size: 13px; color: var(--gold); padding-left: 2px; }
+.sub-line.fit-line { font-size: 14px; color: var(--blue-text); padding: 5px 10px; border-radius: 8px; border-left: 3px solid var(--blue); background: light-dark(rgba(45, 118, 198, 0.08), rgba(77, 143, 214, 0.10)); }  /* another comp's card in a game: 这局：... (card.js fitLine) */
+
+/* the body: traits | board | builds (wide card); traits | board with the builds under them; one column (narrow) */
+.cc-body { display: grid; gap: 16px; min-width: 0; align-items: start; }
+.ccard:not(.size-s) .cc-body { --side-l: 162px; --side-r: 236px; --hex-pad: 446px; grid-template-columns: var(--side-l) minmax(0, 1fr) var(--side-r);
+  --hex-w: clamp(28px, calc((100cqw - var(--hex-pad)) / 8.54), var(--hex-max)); --hex-h: calc(var(--hex-w) * 1.1547); --hex-gap: calc(var(--hex-w) * 0.16); }
+.ccard.size-s { --hex-gap: 0px; }
+/* the strip's card (strip.css sizes it): the body fills the card, the board beside a column of the strip's rows */
+.ccard.size-s .cc-body { grid-template-columns: minmax(0, max-content) minmax(0, 1fr); flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.ccard.size-s .cc-right { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; overflow: hidden; }
+
+/* trait badges: a hexagon in the trait's colour (bronze / silver / gold / unique / prismatic), the count, the name */
+.cc-traits { display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; background: var(--cd-panel); border-radius: 10px; min-width: 0; }
+.cc-trait { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; }
+.cc-trait-hex { width: 26px; height: 30px; flex: none; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 900; color: #17130c;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: linear-gradient(160deg, rgb(226, 146, 84), rgb(166, 88, 40)); }
+.st-silver .cc-trait-hex { background: linear-gradient(160deg, rgb(218, 230, 236), rgb(140, 166, 178)); }
+.st-gold .cc-trait-hex { background: linear-gradient(160deg, rgb(248, 222, 120), rgb(204, 156, 48)); }
+.st-unique .cc-trait-hex { background: linear-gradient(160deg, rgb(255, 200, 166), rgb(230, 118, 96)); }
+.st-prism .cc-trait-hex { background: linear-gradient(160deg, rgb(150, 240, 228), rgb(196, 150, 250) 55%, rgb(250, 200, 150)); }
+.cc-trait-n { flex: none; min-width: 22px; text-align: center; font-size: 13px; line-height: 1.5; padding: 0 5px; border-radius: 5px; background: light-dark(rgba(28, 34, 52, 0.068), rgba(255, 255, 255, 0.08)); color: var(--cd-text); }
+.cc-trait-name { min-width: 0; color: var(--cd-muted); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }  /* whole name in the badge's tooltip */
+.cc-trait.more { color: var(--muted); padding: 0 4px; cursor: help; }
+
+/* the board column: the 后期 / 前期 switch over the board's right side, the board centred */
+.cc-board { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
+.cc-board-host { display: flex; justify-content: center; max-width: 100%; min-width: 0; }
+.cc-phase { align-self: stretch; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 8px; font-size: 14px; }
+.cc-ph { color: var(--cd-muted); }
+.cc-inferred { margin-right: auto; font-size: 12px; color: var(--cd-muted); border: 1px solid var(--cd-line); border-radius: 4px; padding: 1px 6px; cursor: help; }
+.cc-ph.on { color: var(--cd-text); font-weight: 700; }
+/* clear segmented toggle for 后期 / 前期 (unmistakable active side vs the old solid-gold track) */
+.cc-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; border: 1px solid var(--cd-line); background: var(--cd-panel); }
+.cc-seg-btn { border: 0; border-radius: 6px; padding: 2px 10px; font-size: 13px; font-weight: 600; background: none; color: var(--cd-muted); cursor: pointer; white-space: nowrap; }
+.cc-seg-btn:hover { color: var(--cd-text); }
+.cc-seg-btn.on { background: var(--app-gold-grad, linear-gradient(180deg, rgb(226, 199, 120), rgb(196, 166, 86))); color: #16141a; font-weight: 700; }
+.cc-levels { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.ccard .btn.cc-lv { font-size: 13px; padding: 1px 9px; color: var(--cd-muted); border-color: var(--cd-line); }
+.ccard .btn.cc-lv.on { color: #16141a; background: var(--app-gold-grad, var(--cd-gold)); border-color: transparent; font-weight: 700; }
+
+/* hex board (cells[row][col], row 0 = front): pointy-top hexes with gaps, rows 1 and 3 half a hex to the right;
+   an empty hex is dark with a thin outline, a unit's hex its portrait in a cost-coloured outline */
+.board-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: none; padding: 0 8px; max-width: 100%; }  /* room for the shop glow */
+.hex-board { display: flex; flex-direction: column; isolation: isolate; }
+.hex-label { font-size: 12px; color: var(--muted); text-align: center; letter-spacing: 6px; line-height: 1.3; opacity: 0.75; }
+.hex-row { display: flex; gap: var(--hex-gap, 3px); }
+.hex-row + .hex-row { margin-top: calc(var(--hex-gap, 3px) * 0.87 - var(--hex-h) * 0.25); }
+.hex-row.shifted { padding-left: calc((var(--hex-w) + var(--hex-gap, 3px)) / 2); }
+.hex-cell { position: relative; width: var(--hex-w); height: var(--hex-h); flex: none; }
+.hex-cell:last-child { margin-right: 0; }
+.hex { --hex-line: clamp(1.5px, calc(var(--hex-w) * 0.028), 3px); position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: var(--cd-edge, light-dark(rgb(217, 217, 220), #42424f)); }
+.hex::after { content: ''; position: absolute; inset: var(--hex-line); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: var(--cd-hex, light-dark(rgb(234, 234, 235), #232327)); }
+.hex.filled::after { display: none; }
+.hex.filled.no-img::after { display: block; background: light-dark(rgb(228, 230, 233), #232a38); }
+.hex.filled { background: var(--cost1); }
+.hex.filled.c2 { background: var(--cost2); } .hex.filled.c3 { background: var(--cost3); } .hex.filled.c4 { background: var(--cost4); } .hex.filled.c5 { background: var(--cost5); }
+.hex img { position: relative; z-index: 1; width: calc(100% - 2 * var(--hex-line)); height: calc(100% - 2 * var(--hex-line)); object-fit: cover;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.hex-name { position: relative; z-index: 1; width: 76%; font-size: 14px; text-align: center; color: light-dark(rgb(31, 31, 31), #fff); line-height: 1.15; }
+.hex-name.long { font-size: 12px; }
+.hex-name-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }
+.hex-cell.carry::before { content: ''; position: absolute; inset: -3px; z-index: -1; background: var(--cd-gold, var(--gold));
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.hex-cell.hit::after { content: ''; position: absolute; inset: -6px; z-index: -2; background: var(--blue); filter: blur(5px); opacity: 0.95;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.hex-cell.none .hex img { filter: grayscale(0.9) brightness(0.55); }
+.hex-cell.none .hex-name { opacity: 0.5; }
+/* the unit's name on its portrait (card.js hexLabel): over the lower part of the hex, above the items; a pill that reads
+   on any portrait in both themes. Never cut: a name wider than a small hex reaches into the gap beside it (a five-character
+   name a little tighter) */
+.hex-nm { position: absolute; left: 50%; bottom: 10%; transform: translateX(-50%); z-index: 3; box-sizing: border-box;
+  font-size: 12px; font-weight: 600; line-height: 15px; padding: 0 2px; border-radius: 4px; white-space: nowrap;
+  pointer-events: none; color: light-dark(rgb(28, 32, 44), #fff); background: light-dark(rgba(255, 255, 255, 0.88), rgba(10, 12, 18, 0.74)); }
+.hex-nm.long { letter-spacing: -1px; }
+.hex-cell.has-items .hex-nm { bottom: calc(3% + clamp(12px, calc(var(--hex-w) * 0.22), 26px) + 2px); }
+.hex-cell.none .hex-nm { opacity: 0.6; }
+.hex-stars { position: absolute; top: 9%; left: 50%; transform: translateX(-50%); z-index: 2; font-size: 16px; line-height: 1; white-space: nowrap;
+  text-shadow: 0 0 3px #000, 0 0 3px #000; letter-spacing: -1px; }
+.ccard:not(.size-s) .hex-stars { font-size: clamp(12px, calc(var(--hex-w) * 0.16), 19px); }
+.hex-stars .on, .up-stars .on { color: #f0c45a; }
+.hex-stars .off, .up-stars .off { color: rgba(255, 255, 255, 0.35); }
+.hex-items { position: absolute; bottom: 3%; left: 0; right: 0; display: flex; justify-content: center; gap: 1px; z-index: 3; }
+/* 转职: the emblem's icon on its holder's hex (top left, a gold ring), or on the holder's portrait in the carries column when
+   the board on show lacks the holder (card.js boardCol: .cc-board.emb-miss-N) */
+.hex-emb { position: absolute; top: 6%; left: 6%; z-index: 4; display: flex; gap: 1px; pointer-events: auto; }
+.hex-emb .ico.tiny.emb, .cc-emb-badge .ico.tiny.emb { width: clamp(12px, calc(var(--hex-w) * 0.26), 28px); height: clamp(12px, calc(var(--hex-w) * 0.26), 28px);
+  border-radius: 4px; border: 0; box-shadow: 0 0 0 1.5px var(--gold), 0 1px 4px light-dark(rgba(40, 44, 60, 0.3), rgba(0, 0, 0, 0.6)); }
+.emb-txt { font-size: 12px; font-weight: 800; line-height: 1; padding: 2px 3px; border-radius: 4px; background: rgb(240, 166, 84); color: rgb(22, 20, 26); }
+.cc-build { position: relative; }
+.cc-emb-badge { display: none; position: absolute; left: -6px; top: -6px; z-index: 2; }
+.cc-body:has(> .cc-board.emb-miss-0) .cc-emb-badge.emb-i0, .cc-body:has(> .cc-board.emb-miss-1) .cc-emb-badge.emb-i1 { display: flex; }
+.cc-emb-badge .ico.tiny.emb { width: 20px; height: 20px; }
+.hex-items .ico.tiny { width: clamp(12px, calc(var(--hex-w) * 0.22), 26px); height: clamp(12px, calc(var(--hex-w) * 0.22), 26px); border-radius: 3px; border: 1px solid light-dark(rgba(176, 172, 162, 0.6), rgba(0, 0, 0, 0.6)); }
+.hex-tag { position: absolute; left: 50%; transform: translateX(-50%); bottom: -11px; z-index: 4; font-size: 13px; line-height: 1; padding: 2px 6px;
+  border-radius: 5px; white-space: nowrap; }
+.hex-tag.tag-shop, .up-tag.tag-shop { background: var(--blue); color: #fff; font-weight: 700; }
+.hex-tag.tag-have, .up-tag.tag-have { background: light-dark(rgba(240, 240, 242, 0.94), rgba(18, 21, 28, 0.94)); color: var(--soft); border: 1px solid var(--cd-edge, var(--line)); }
+.hex-tag.tag-done, .up-tag.tag-done { background: light-dark(rgba(240, 240, 242, 0.94), rgba(18, 21, 28, 0.94)); color: var(--gold); border: 1px solid var(--gold); }
+/* units without a position: next to a board they wrap in its width; alone (no positions in the source) in a board's width */
+.unplaced { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; padding-top: 9px; contain: inline-size; align-self: stretch; }
+.unplaced.only { contain: none; width: calc(var(--hex-w) * 8.54); max-width: 100%; gap: 16px 14px; padding-top: 14px; }
+/* no positions in the source: the units as big as the board's hexes would be */
+.ccard:not(.size-s) .unplaced.only .face:not(.no-icon) { width: clamp(32px, calc(var(--hex-w) * 0.78), 72px); height: clamp(32px, calc(var(--hex-w) * 0.78), 72px); border-radius: 8px; }
+.up-label { font-size: 14px; color: var(--muted); }
+.up-fold { display: none; font-size: 14px; color: var(--muted); }
+/* the offer page's card in a short window, the fold's last step (card.js .no-unplaced): 另带 N 个 · 已收起, names on hover */
+.ccard.no-unplaced .unplaced:not(.only) { padding-top: 4px; }
+.ccard.no-unplaced .unplaced:not(.only) .up-unit { display: none; }
+.ccard.no-unplaced .unplaced:not(.only) .up-fold { display: inline; }
+.up-unit { position: relative; display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+.up-unit.hit .face { box-shadow: 0 0 0 2px var(--blue), 0 0 10px rgba(77, 143, 214, 0.8); }
+.up-unit.none .face img { filter: grayscale(0.9) brightness(0.55); }
+.up-stars { position: absolute; top: -7px; font-size: 12px; line-height: 1; letter-spacing: -1px; text-shadow: 0 0 3px #000; }
+.up-tag { font-size: 12px; line-height: 1; padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
+
+/* the carries' builds: a square portrait and up to 3 rows of 3 items (the build, core items framed in gold, first) */
+.cc-builds { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.cc-carry { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cc-build { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.cc-build-face.face { border-radius: 6px; }
+.cc-build-items { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cc-build-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.ico.cc-item { width: var(--item); height: var(--item); border-radius: 6px; border: 1px solid light-dark(rgba(28, 34, 52, 0.12), rgba(255, 255, 255, 0.1)); background: light-dark(rgb(240, 241, 243), #10131a); }
+.ico.cc-item.core { border: 2px solid var(--gold); }
+.cc-item.next { box-shadow: 0 0 0 2px var(--green-text); }
+.cc-item.held { opacity: 0.4; }
+.no-alts .cc-build-row.r2, .no-alts .cc-build-row.r3 { display: none; }
+/* the main carry's 光装 under its build (in line with the items): the label, the icon, the name on one line */
+.cc-special { display: flex; align-items: center; gap: 8px; min-width: 0; margin-left: 56px; font-size: 14px; }
+.size-m .cc-special { margin-left: 48px; }
+.cc-special-lab { flex: none; font-size: 13px; font-weight: 700; color: var(--gold); }
+.ico.cc-item.cc-special-ico { flex: none; }
+.cc-special-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--soft); }
+.no-special .cc-special { display: none; }
+/* 转职 (the card's box): the emblem, 给 its holder, the status in a game (有 green, 能合 blue, 缺 orange); Blitz's
+   difference under it, the note and the expert's sentences muted */
+.emb-need + .emb-need { margin-top: 8px; }
+.emb-need-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.ico.emb-need-ico { width: 28px; height: 28px; border-radius: 5px; flex: none; }
+.emb-need-name { font-weight: 700; }
+.emb-need-holder { white-space: nowrap; }
+.emb-need-st { font-size: 13px; font-weight: 700; padding: 1px 8px; border-radius: 5px; white-space: nowrap; }
+.emb-need-st.st-good { color: var(--green-text); background: light-dark(rgba(80, 170, 110, 0.208), rgba(80, 170, 110, 0.16)); }
+.emb-need-st.st-blue { color: var(--blue-text); background: light-dark(rgba(77, 143, 214, 0.234), rgba(77, 143, 214, 0.18)); }
+.emb-need-st.st-warn { color: light-dark(rgb(159, 90, 14), rgb(240, 166, 84)); background: light-dark(rgba(240, 166, 84, 0.195), rgba(240, 166, 84, 0.15)); }
+.emb-need-stat { font-size: 14px; margin-top: 2px; }
+.emb-need-note, .emb-need-tips { font-size: 13px; margin-top: 4px; }
+.cc-en-tips { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.cc-en-tips:not([open]) > :not(summary) { display: none; }
+.cc-en-tips summary { cursor: pointer; user-select: none; color: var(--muted); }
+.cc-en-tips summary:hover { color: var(--cd-text); }
+.cc-en-tips > .para { margin-top: 3px; font-size: 12px; }
+/* 要解锁 (the card's box, the left column's block): a unit's portrait and name, the game's condition beside it, the
+   expert's sentences under that */
+/* 升级补人 (card.js levelRows): a level per row - its label, whom it adds (portrait, name, row), whom it drops, the traits
+   it moves, Blitz's boards; a row whose lineup the board can show is clickable. On the board (upCard) an added unit has a
+   green ring and a 补 tag (green: the colour the panel gives what is to get; decorative) */
+.lvup-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: start; min-width: 0; }
+.lvup-row + .lvup-row, .lvup-row + .lvup-note { margin-top: 8px; }
+.lvup-row.pick { cursor: pointer; }
+.lvup-row.pick:hover .lvup-lv { color: var(--cd-gold, var(--gold)); }
+.lvup-lv { font-weight: 700; font-size: 14px; white-space: nowrap; line-height: 24px; }
+.lvup-text { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 14px; min-width: 0; }
+.lvup-unit { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.lvup-drop { color: var(--cd-muted, var(--muted)); }
+.lvup-traits, .lvup-stat { grid-column: 2; font-size: 13px; }
+.lvup-note { font-size: 13px; }
+.hex-cell.added::before { content: ''; position: absolute; inset: -3px; z-index: -1; background: var(--green);
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.hex-add { position: absolute; top: 6%; right: 6%; z-index: 4; font-size: 12px; font-weight: 800; line-height: 1; padding: 2px 4px;
+  border-radius: 4px; background: var(--green); color: #fff; }
+/* 同一套的其他配法 (card.js variantRows): the copies merged into this comp's one entry */
+.var-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0; font-size: 13px; }
+.var-row + .var-row { margin-top: 7px; }
+.var-row.pick { cursor: pointer; }
+.var-row.pick:hover b { color: var(--cd-gold, var(--gold)); }
+.var-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; }
+.var-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-tier.small { font-size: 12px; padding: 2px 5px; border-radius: 4px; }
+.var-diff { color: var(--cd-muted, var(--muted)); }
+.unlock-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: start; min-width: 0; }
+.unlock-row + .unlock-row { margin-top: 8px; }
+.unlock-head { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.unlock-name { font-weight: 700; white-space: nowrap; }
+.unlock-text { grid-column: 2; font-size: 14px; }
+.unlock-head + .unlock-text { grid-column: 2; grid-row: 1; }
+.unlock-tips { grid-column: 2; font-size: 13px; }
+.next-item { font-size: 15px; color: var(--green-text); display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: 56px; }
+
+/* the boxes under the board: label + content lines (节奏 | 选秀 in a game, 纹章 on the offer page's card) */
+.cc-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; min-width: 0; align-items: start; }
+.cc-box { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 14px; border: 1px solid var(--cd-line); border-radius: 12px; background: light-dark(rgba(28, 34, 52, 0.025), rgba(255, 255, 255, 0.015)); }
+.cc-sec { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); gap: 10px; align-items: start; }
+.cc-sec > .sec-head { color: var(--cd-text); font-weight: 700; font-size: 14px; padding-top: 3px; flex-wrap: wrap; gap: 2px 8px; }
+.cc-sec.folded { grid-template-columns: minmax(0, 1fr); }
+.cc-sec.folded > .sec-head { color: var(--muted); font-weight: 400; }
+.cc-sec.hot { border: 1px solid var(--gold); border-radius: 8px; padding: 6px; }
+.emb-row { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; font-size: 16px; min-width: 0; }
+.took { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; font-size: 15px; margin-top: 6px; }
+.carousel-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 15px; }
+.tempo { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.tempo .lv { font-size: 14px; padding: 1px 8px; border-radius: 6px; background: light-dark(rgba(28, 34, 52, 0.043), rgba(255, 255, 255, 0.05)); border: 1px solid var(--cd-line, var(--line)); white-space: nowrap; }
+.tempo .lv.roll { border-color: var(--gold); color: var(--gold); background: light-dark(rgba(214, 165, 58, 0.182), rgba(214, 165, 58, 0.14)); font-weight: 700; }
+.tempo .lv.past { opacity: 0.55; }
+.tempo .now { font-size: 14px; padding: 1px 8px; border-radius: 6px; background: var(--app-gold-grad, var(--cd-gold)); color: #15181f; font-weight: 700; white-space: nowrap; }
+.tempo-line { font-size: 14px; color: var(--soft); }
+.cc-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 14px; min-width: 0; }
+.cc-foot { border: 1px solid var(--cd-line); border-radius: 12px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 16px; min-width: 0; }
+.tf-line { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; min-width: 0; }
+.tf-line .lab, .tf-short .lab { color: var(--muted); width: 3em; flex: none; }
+.tf-short { display: none; align-items: center; gap: 8px; }
+.tf-folded .tf-full { display: none; }
+.tf-folded .tf-short { display: flex; }
+
+/* card sizes */
+/* out of a game: hexes up to 72px (the reference's 56-64 at its 820px card; the home page caps the card at 960px) */
+.ccard.size-xl { --hex-max: 72px; --item: 34px; --aug: 48px; height: auto; max-height: 100%; }
+.ccard.size-m { --hex-max: 64px; --item: 28px; --aug: 40px; padding: 12px 16px; gap: 10px; }
+.ccard.size-m .cc-traits { padding: 7px 8px; gap: 5px; }
+.ccard.size-m .cc-build { gap: 8px; }
+.ccard.size-m .cc-build-row, .ccard.size-m .cc-build-items { gap: 6px; }
+.ccard.size-m .next-item { margin-left: 44px; }
+.ccard.size-m.small-board { --hex-max: 44px; }  /* the offer page's card in a short window: the fold's last step */
+
+/* the card's own width: a game's cards put the builds under the board under 1200px (where three columns would
+   shrink the hexes below their cap); the home page's card keeps the reference's three columns down to 900px
+   (its hexes about the reference's size there); under 700px one column (the traits in a row), under 520px the
+   head and the boxes stack */
+@container ccard (max-width: 1199.98px) {
+  .ccard.size-l .cc-body, .ccard.size-m .cc-body { --side-l: 142px; --hex-pad: 174px; grid-template-columns: var(--side-l) minmax(0, 1fr); gap: 14px; }
+  .ccard.size-l .cc-builds, .ccard.size-m .cc-builds { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 14px 18px; }
+  /* one screen (body.one: ONE_SCREEN in core.js): the game page's card keeps its builds beside the
+     board, in a narrower column (the board's hexes 60px in the 958px card of a 1920 x 1040 window, 77px at 2194 x 1130): the card is then as
+     tall as its board or its builds, not both */
+  .one .ccard.size-l .cc-body { --side-r: 204px; --hex-pad: 392px; grid-template-columns: var(--side-l) minmax(0, 1fr) var(--side-r); }
+  .one .ccard.size-l .cc-builds { grid-column: auto; display: flex; flex-direction: column; gap: 14px; }
+}
+@container ccard (max-width: 899.98px) {
+  .ccard.size-xl .cc-body { --side-l: 132px; --hex-pad: 170px; grid-template-columns: var(--side-l) minmax(0, 1fr); gap: 18px; }
+  .ccard.size-xl .cc-builds { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 14px 18px; }
+}
+@container ccard (max-width: 699.98px) {
+  .ccard:not(.size-s) .cc-body { --hex-pad: 16px; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .ccard .cc-traits { flex-direction: row; flex-wrap: wrap; gap: 6px 12px; padding: 8px 10px; }
+  .ccard .cc-trait-name { overflow-wrap: normal; }
+}
+@container ccard (max-width: 519.98px) {
+  .ccard .cc-head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "chips" "acts"; }
+  .ccard .cc-head .acts { justify-self: start; justify-content: flex-start; }
+  .ccard .cc-title { justify-content: flex-start; }
+  .ccard .cc-sec { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .ccard .cc-sec > .sec-head { padding-top: 0; }
+  .ccard .hex-tag { font-size: 12px; padding: 1px 3px; bottom: -8px; }
+  .ccard .cc-aug { width: calc(var(--aug) + 14px); }
+  .ccard:not(.size-m) .cc-augs { --aug: 46px; }
+  .ccard .cc-box { padding: 8px 10px; }
+}
+
+/* ---------- augment offer ---------- */
+.offer-left { display: grid; grid-template-rows: auto minmax(0, 1fr) 420px; gap: 12px; }
+.pick-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; min-width: 0; padding: 10px 16px; border-radius: 12px;
+  border: 1px solid light-dark(rgba(170, 143, 60, 0.45), rgba(214, 180, 95, 0.42)); border-left: 4px solid var(--gold);
+  background: light-dark(linear-gradient(110deg, rgba(214, 165, 58, 0.14), rgba(255, 255, 255, 0.72) 60%), linear-gradient(110deg, rgba(214, 180, 95, 0.16), rgba(22, 27, 39, 0.85) 60%)); }
+.pick-name { font-size: 28px; font-weight: 800; color: var(--gold); white-space: nowrap; flex: none; }
+.pick-head .why { font-size: 18px; color: var(--soft); }
+/* 现在's tasks (app.js questLines): the augment and how far it is, the game's sentence under it in two lines at most (the
+   whole one in the tooltip) */
+.quests { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.quest-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 16px; }
+.quest-text { font-size: 14px; line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* the pick of three in a game's middle while no comp is locked or pinned (app.js choicePanel): three cards as the augment
+   offer's, the suggestion framed in gold; each its levelling and average place, the name, its units, the reasons in
+   words (＋ green, － red), 选这套 / 看卡. A narrow middle puts them under one another. The one-screen fold: the head's
+   small print, smaller portraits, three reasons, then two */
+.pick-choice { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pc-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; }
+.pc-title { font-size: 24px; font-weight: 800; color: var(--gold); }
+.pc-sub { font-size: 14px; }
+.pick-choice.no-sub .pc-sub { display: none; }
+.pc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; min-width: 0; }
+.pcard { background: var(--panel-2); border: 2px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column;
+  gap: 10px; min-width: 0; }
+.pcard.top { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset, 0 0 24px rgba(214, 165, 58, 0.18); }
+.pc-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 15px; }
+.pcard .slotname { font-size: 26px; font-weight: 800; }
+.pc-name { font-size: 22px; font-weight: 800; line-height: 1.25; }  /* a long name wraps to a second line, never cut */
+.pc-why { display: flex; flex-direction: column; gap: 4px; font-size: 15px; line-height: 1.35; }
+.pick-choice.why-3 .pc-why .good:nth-child(n + 4), .pick-choice.why-2 .pc-why .good:nth-child(n + 3) { display: none; }
+.pick-choice.small-faces .alt-faces .face.s36 { width: 26px; height: 26px; }
+.pc-acts { display: flex; gap: 8px; margin-top: auto; }
+/* the pick cards laid open (app.js choiceDetail): the column's height filled - the comp's board (its hexes sized to the
+   card's width), the carries' builds, the recommended augments; folded from the augments up (choicePanel's fit steps) */
+.pick-choice { height: 100%; }
+.pc-grid { flex: 1 1 auto; align-items: stretch; }
+.pc-detail { display: flex; flex-direction: column; gap: 10px; min-width: 0; container-type: inline-size; padding-top: 8px; border-top: 1px dashed var(--line); }
+.pc-detail .board-wrap { --hex-w: clamp(22px, calc((100cqw - 6px) / 8.2), 60px); --hex-h: calc(var(--hex-w) * 1.1547); --hex-gap: calc(var(--hex-w) * 0.1); }
+.pcd-board { display: flex; justify-content: center; }
+.pcd-builds { display: flex; flex-direction: column; gap: 6px; }
+.pcd-build { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pcd-who { font-size: 14px; font-weight: 700; min-width: 3.5em; }
+.pcd-off { font-size: 12px; color: var(--orange); }
+.pcd-augs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.pcd-lab { font-size: 13px; }
+.pcd-aug { width: 36px; height: 36px; }
+.pcd-wait { font-size: 14px; }
+.pcd-traits { display: flex; flex-wrap: wrap; gap: 4px; }
+.pcd-tempo { display: flex; flex-direction: column; gap: 3px; font-size: 14px; }
+.pcd-ph { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.pcd-ph .cc-line { margin: 0; }
+.pcd-k { flex: none; font-size: 13px; }
+.pick-choice.pcd-no-tempo .pcd-tempo, .pick-choice.pcd-no-traits .pcd-traits,
+.pick-choice.pcd-no-augs .pcd-augs, .pick-choice.pcd-no-builds .pcd-builds, .pick-choice.pcd-no-board .pcd-board { display: none; }
+/* a comp's tier on the pick and the alternatives (core.js compTier): the card head's letter; the expert's when it differs;
+   on the suggestion, the reason it is above a better tier */
+.comp-tiers { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.comp-tier { font-size: 13px; padding: 3px 7px; }
+.tier-expert { font-size: 13px; }
+.pc-over { font-size: 14px; color: var(--gold); line-height: 1.35; }
+.pc-copies { font-size: 12px; margin-left: auto; align-self: center; white-space: nowrap; }
+.pc-acts .pick-btn { font-weight: 700; }
+.offer-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; min-height: 0; }
+.acard { background: var(--panel-2); border: 2px solid var(--line); border-radius: 14px; padding: 18px 22px; display: flex; flex-direction: column; gap: 12px;
+  min-width: 0; min-height: 0; overflow: hidden; }
+.acard.top { border-color: var(--gold); background: light-dark(linear-gradient(180deg, rgba(214, 165, 58, 0.09), var(--panel-2) 38%), linear-gradient(180deg, rgba(214, 180, 95, 0.10), var(--panel-2) 40%));
+  box-shadow: 0 0 0 1px var(--gold) inset, 0 0 24px rgba(214, 165, 58, 0.18); }
+.acard.unknown { border-style: dashed; background: light-dark(rgba(244, 242, 237, 0.55), rgba(26, 31, 41, 0.55)); }
+.acard .a-top { display: flex; align-items: center; gap: 10px; font-size: 19px; }
+.acard .slotname { font-size: 32px; font-weight: 800; }
+.a-unknown-wrap { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 16px 8px; }
+.a-unknown { font-size: 32px; font-weight: 700; color: var(--muted); }
+.a-unknown-sub { font-size: 14px; }
+.letter { display: inline-block; min-width: 52px; text-align: center; font-size: 34px; font-weight: 900; border-radius: 8px; padding: 0 8px; border: 2px solid var(--line);
+  background: light-dark(rgb(224, 226, 229), #2b3343); line-height: 1.25; }
+.letter.l-S, .lt.l-S { color: light-dark(rgb(159, 117, 14), #f0c45a); border-color: light-dark(rgb(210, 154, 19), #f0c45a); }
+.letter.l-A, .lt.l-A { color: light-dark(rgb(18, 103, 156), #7cc4f0); border-color: light-dark(rgb(24, 137, 206), #7cc4f0); }
+.letter.l-B, .lt.l-B { color: var(--green-text); border-color: var(--green); }
+.letter.l-C, .letter.l-D, .lt.l-C, .lt.l-D { color: var(--muted); }
+.acard .a-name { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.acard .a-name .ico.s72 { width: 96px; height: 96px; border-radius: 14px; }
+.acard .a-name .nm { font-size: 46px; font-weight: 800; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; }  /* a long name wraps */
+.acard .a-name .nm.long { font-size: 36px; }
+.acard .maybe { font-size: 28px; color: var(--warn); cursor: help; flex: none; }
+.acard .fit { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 19px; align-items: center; }
+.acard .fit .chip { font-size: 16px; padding: 2px 12px; }
+.chip.gold-c { border-color: var(--gold); }
+.fit .good { color: var(--green-text); }
+.fit .bad { color: var(--red-text); }
+.reroll { font-size: 20px; border-left: 4px solid var(--line); padding: 2px 0 2px 12px; }
+.reroll.r-reroll { border-color: var(--gold); } .reroll.r-reroll b { color: var(--gold); }
+.reroll.r-free { border-color: var(--blue); } .reroll.r-free b { color: var(--blue-text); }
+.reroll.r-keep { border-color: var(--green); } .reroll.r-keep b { color: var(--green-text); }
+.cardref { font-size: 18px; color: var(--muted); }
+.cardref.in { color: var(--accent); font-weight: 700; }
+/* the one-screen fit's step before the description is cut (app.js offerLeft .ref-top): the comp card's rank goes up into
+   the top line, which wraps if it has to, and its own line goes */
+.acard .ref-in-top { display: none; font-size: 15px; color: var(--muted); white-space: nowrap; }
+.acard .ref-in-top.in { color: var(--accent); font-weight: 700; }
+.acard.ref-top .ref-in-top { display: inline; }
+.acard.ref-top .cardref { display: none; }
+.acard.ref-top .a-top { flex-wrap: wrap; row-gap: 2px; }
+/* the description in full; only the one-screen fit (offerLeft's fitSteps) cuts it to 2 lines, then 1 (whole text in the tooltip) */
+.acard .desc { font-size: 19px; color: var(--soft); line-height: 1.5; flex: none; }
+.acard.desc-2 .desc, .acard.desc-1 .desc { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.acard.desc-1 .desc { -webkit-line-clamp: 1; }
+.acard .hero { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 17px; white-space: nowrap; min-width: 0; flex: none; }
+.acard .hero > * { flex: none; }
+.acard .hero > .hero-tags { flex: 0 1 auto; }
+.hero-items { display: inline-flex; align-items: center; gap: 4px; }
+.acard .expert { font-size: 16px; color: var(--soft); flex: none; }
+.acard .pair { flex-wrap: nowrap; overflow: hidden; font-size: 15px; }
+.acard.no-pair .pair, .acard.no-expert .expert, .acard.no-hero .hero { display: none; }
+/* the fit's step before the description is cut: the icon and a long name smaller */
+.full .acard.small-name .a-name .ico.s72 { width: 56px; height: 56px; }
+.full .acard.small-name .a-name .nm { font-size: 28px; }
+.full .acard.small-name .a-name .nm.long { font-size: 24px; }
+.acard .turn { font-size: 18px; color: var(--soft); flex: none; }
+.acard .turn.shift { color: var(--gold); font-weight: 700; }
+.acard .a-ladder { display: flex; flex-direction: column; gap: 3px; flex: none; padding: 6px 10px; border-left: 3px solid var(--gold); background: light-dark(rgba(214, 165, 58, 0.078), rgba(214, 165, 58, 0.06));
+  border-radius: 0 8px 8px 0; }
+.acard .a-ladder .ladder-mine { font-size: 15px; }
+.acard .a-ladder .ladder-comp { font-size: 14px; }
+.acard.no-ladder .a-ladder .ladder-comp { display: none; }
+.pick-line { display: flex; align-items: center; gap: 10px; margin-top: auto; flex: none; }
+.pick-btn { font-size: 16px; padding: 3px 16px; }
+.offer-bottom { display: grid; grid-template-columns: 600px 560px minmax(0, 1fr); gap: 14px; min-height: 0; }
+.offer-bottom.with-ladder { grid-template-columns: 520px 480px minmax(0, 1fr) minmax(0, 0.8fr); }  /* 羁绊天梯 picked: a fourth panel */
+.offer-bottom > .panel { min-height: 0; overflow: hidden; }
+
+/* ---------- no game ---------- */
+.mode-nogame .col.left { overflow: hidden; }
+.pins { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.table-panel { flex: 1 1 auto; min-height: 0; display: flex; }
+.table-panel > .sec-body { flex: 1 1 auto; min-height: 0; }
+.table-tools { display: flex; gap: 10px; align-items: center; flex: none; }
+.table-tools input, .table-tools select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 5px 12px; font-size: 15px; }
+.table-tools input { width: 320px; }
+.ctable { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; overflow-y: auto; min-height: 0; flex: 1 1 auto; align-content: start; padding-right: 4px; }
+.crow { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.crow.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.crow .h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.crow .tier { font-weight: 900; font-size: 18px; width: 1.3em; text-align: center; flex: none; }
+.crow .tier.t-S { color: light-dark(rgb(159, 117, 14), #f0c45a); } .crow .tier.t-A { color: light-dark(rgb(18, 103, 156), #7cc4f0); } .crow .tier.t-B { color: var(--green-text); } .crow .tier.t-C, .crow .tier.t-q { color: var(--muted); }
+.crow .nm { font-weight: 700; font-size: 16px; }
+.crow .h .acts { margin-left: auto; display: flex; gap: 6px; flex: none; }
+.crow .sub { font-size: 13px; color: var(--muted); }
+.crow .faces { flex-wrap: nowrap; overflow: hidden; }
+
+/* the card area in the full view: under 600px the card's own padding shrinks (the card sizes its board itself) */
+.full .card-area { container: card / inline-size; }
+@container card (max-width: 599.98px) {
+  .full .ccard { padding: 10px; gap: 10px; }
+}
+
+/* ---------- full view, sizes by the window's width (the second screen's at 2200px and up) ----------
+   One screen or not: the text and the offer's cards scale with the window's width up to the second screen's sizes;
+   at 2200px and up as well where the page scrolls (outside ONE_SCREEN: as the flow block always had them) */
+@media (max-width: 2199.98px), not all and (((min-width: 1800px) and (max-width: 2199.98px) and (min-height: 900px)) or ((min-width: 2200px) and (min-height: 1250px))) {
+  .full #app { font-size: clamp(15px, calc(12px + 0.25vw), 17px); }
+  .full .verb { font-size: clamp(17px, calc(10.6px + 0.52vw), 22px); }
+  .full .call-action { font-size: clamp(22px, calc(14px + 0.91vw), 34px); }
+  .full .call-panel.compact .call-action { font-size: clamp(20px, calc(12.5px + 0.7vw), 28px); }
+  .full .call-sit { font-size: clamp(16px, calc(12px + 0.32vw), 19px); }
+  .full .pick-name { font-size: clamp(20px, calc(10px + 0.91vw), 30px); }
+  .full .alt-name { font-size: clamp(16px, calc(13px + 0.27vw), 19px); }
+  .full .pick-head .why { font-size: clamp(16px, calc(12px + 0.37vw), 20px); }
+  .full .acard { padding: clamp(12px, calc(4px + 0.82vw), 22px); gap: 10px; }
+  .full .acard .a-top { font-size: clamp(15px, calc(11px + 0.37vw), 19px); }
+  .full .acard .slotname { font-size: clamp(22px, calc(12px + 0.91vw), 32px); }
+  .full .letter { font-size: clamp(24px, calc(14px + 0.91vw), 34px); min-width: 1.5em; }
+  .full .acard .a-name { gap: 12px; }
+  .full .acard .a-name .ico.s72 { width: clamp(52px, calc(8px + 4vw), 96px); height: clamp(52px, calc(8px + 4vw), 96px); }
+  .full .acard .a-name .nm { font-size: clamp(24px, calc(6px + 1.82vw), 46px); }
+  .full .acard .a-name .nm.long { font-size: clamp(21px, calc(6px + 1.37vw), 36px); }
+  .full .acard .fit { font-size: clamp(15px, calc(11px + 0.37vw), 19px); }
+  .full .acard .fit .chip { font-size: clamp(14px, calc(12px + 0.18vw), 16px); }
+  .full .reroll { font-size: clamp(16px, calc(12px + 0.37vw), 20px); }
+  .full .cardref { font-size: clamp(15px, calc(12px + 0.27vw), 18px); }
+  .full .acard .desc { font-size: clamp(15px, calc(11px + 0.37vw), 19px); }
+  .full .acard .turn { font-size: clamp(15px, calc(11px + 0.37vw), 18px); }
+  .full .stale-banner { font-size: clamp(17px, calc(10px + 0.55vw), 22px); }
+}
+
+/* ---------- full view, one screen at 1800 - 2199px wide (at least 900 high: ONE_SCREEN in core.js) ----------
+   The second screen's three columns with widths in proportion to the window: the now column 23 % and the
+   opponents 24 % (442 and 461px at 1920, 505 and 527px at 2194), the card the rest (958 / 1103px); the offer page's
+   card column 28 %, the three augments as tall as they are and the three panels under them in thirds. The top bar
+   wraps a long note instead of cutting it; the offer page's lobby keeps its table rows (a row per player). */
+@media (min-width: 1800px) and (max-width: 2199.98px) and (min-height: 900px) {
+  .full .cols.game { grid-template-columns: clamp(390px, 25.5vw, 540px) minmax(0, 1fr) clamp(350px, 22vw, 640px); }
+  .full .cols.offer { grid-template-columns: minmax(0, 1fr) clamp(520px, 28vw, 640px); }
+  .full .offer-left { grid-template-rows: auto minmax(0, auto) minmax(280px, 1fr); }  /* the cards as tall as they are, the rest under them */
+  .full .offer-bottom { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .full .offer-bottom.with-ladder { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .full .topbar { flex-wrap: wrap; row-gap: 6px; }
+  .full .topbar .chip { white-space: normal; }
+  body.full .sec.panel[data-name="lobby"] { container-type: normal; }
+  .full .offer-bottom .sec-head { flex-wrap: wrap; row-gap: 2px; }  /* a folded panel's long title and its 已收起 tag */
+  .full .armory-row, .full .craft-opt { flex-wrap: wrap; white-space: normal; row-gap: 4px; }  /* a narrower box: they wrap */
+}
+
+/* ---------- full view below the one-screen size: the page scrolls, nothing folds, nothing is cut ----------
+   Outside ONE_SCREEN: under 1800px wide, under 900px high, or at least 2200px wide and under 1250px high (the second
+   screen's columns and text are too tall there: an ultrawide screen's 2560 x 945 cut 17 of 18 game pages) */
+@media not all and (((min-width: 1800px) and (max-width: 2199.98px) and (min-height: 900px)) or ((min-width: 2200px) and (min-height: 1250px))) {
+  body.full { height: auto; min-height: 100vh; overflow: visible; }
+  .full #app { height: auto; min-height: 100vh; overflow: visible; padding: 12px 16px 20px; }
+  .full .topbar { flex-wrap: wrap; overflow: visible; min-height: 40px; row-gap: 6px; }
+  .full .topbar .chip { white-space: normal; }
+  .full .stale-banner { position: sticky; top: 0; z-index: 5; }  /* the data stopped: on show however far the page is scrolled */
+  .full .cols { align-items: start; }
+  .full .col { overflow: visible; }
+  .full .card-area { height: auto; }
+  .full .ccard, .full .ccard.size-xl { height: auto; max-height: none; overflow: visible; }
+  .full .sec-head { flex-wrap: wrap; row-gap: 2px; }
+  .full .ref { white-space: normal; overflow: visible; }
+  /* the one-line lists wrap instead of ending in +N; rows of icons and words wrap */
+  .full .cap-row, .full .alt-faces, .full .crow .faces, .full table.opp .units, .full .acard .pair { flex-wrap: wrap; overflow: visible; }
+  .full .armory-row, .full .craft-opt, .full .tf-line { flex-wrap: wrap; white-space: normal; overflow: visible; row-gap: 4px; }
+  .full table.opp td { overflow: visible; }
+  .full .pick-head { flex-wrap: wrap; row-gap: 4px; }
+  .full .pick-name { white-space: normal; flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+
+  /* the augment offer: the head, the three cards (in a row from 1000px, else one under another), the call,
+     the lobby and the alternatives, then the card */
+  .full .offer-left { display: flex; flex-direction: column; }
+  .full .offer-grid { min-height: 0; }
+  .full .acard { overflow: visible; }
+  .full .acard .a-top { flex-wrap: wrap; }
+  .full .acard .hero { white-space: normal; }
+  .full .offer-bottom { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-items: start; }
+  .full .offer-bottom > .panel { overflow: visible; }
+
+  /* no game: the comps table is as long as it is (the page scrolls, not the table) */
+  .full.mode-nogame .col.left { overflow: visible; }
+  .full .table-panel { flex: none; display: flex; }
+  .full .ctable { overflow: visible; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); padding-right: 0; }
+  .full .table-tools { flex-wrap: wrap; }
+  .full .table-tools input { width: min(320px, 100%); min-width: 0; }
+  .full .pins { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+}
+
+/* the opponents: a row per player, its board on a line of its own, when the table is narrow */
+.full .sec.panel[data-name="scout"], .full .sec.panel[data-name="lobby"] { container: opp / inline-size; }
+@container opp (max-width: 520px) {
+  .full table.opp { display: block; }
+  .full table.opp colgroup { display: none; }
+  .full table.opp tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px; align-items: center; padding: 5px 0;
+    border-top: 1px solid light-dark(rgba(176, 172, 162, 0.7), rgba(47, 55, 71, 0.7)); }
+  .full table.opp td { display: block; border-top: none; padding: 0 4px; }
+  .full table.opp td.bd, .full table.opp td.cp { grid-column: 1 / -1; }
+  .full table.opp tr.me { background: light-dark(rgba(201, 179, 126, 0.13), rgba(201, 179, 126, 0.10)); }
+  .full table.opp tr.me td { background: none; }
+  .full table.opp .hpbar { width: 60px; }
+}
+
+/* 2 columns (1300 - 2199px wide, below the one-screen size): the now column (the call, the shop, ...) beside the card;
+   the alternatives and the opponents under the card (the left column runs down beside both, so neither column leaves a
+   row of empty space under it) */
+@media (min-width: 1300px) and (max-width: 1799.98px), (min-width: 1800px) and (max-width: 2199.98px) and (max-height: 899.98px) {
+  .full .cols.game { grid-template-columns: minmax(360px, 0.72fr) minmax(0, 1.6fr); grid-template-areas: "left mid" "left right"; grid-template-rows: auto 1fr; }
+  .full .cols.game > .col.left { grid-area: left; }
+  .full .cols.game > .col.mid { grid-area: mid; }
+  .full .cols.game > .col.right { grid-area: right; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); align-items: start; }
+  .full .cols.offer, .full .cols.nogame { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .full .cols.offer { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* one column (under 1300px): the call, the card, the shop, D 到哪停 and 装备, the alternatives, 上场, the emblems and the
+   craft, 羁绊天梯, the opponents */
+@media (max-width: 1299.98px) {
+  .full .cols.game { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+  .full .cols.game > .col { display: contents; }
+  .full .cols.game .sec[data-name="carousel"], .full .cols.game .sec[data-name="armory"], .full .cols.game .sec[data-name="call"] { order: 1; }
+  .full .cols.game .card-area { order: 2; }
+  .full .cols.game .sec[data-name="shop"], .full .cols.game .sec[data-name="stop"], .full .cols.game .sec[data-name="gear"] { order: 3; }
+  .full .cols.game .sec[data-name="alts"] { order: 4; }
+  .full .cols.game .sec[data-name="field"] { order: 5; }
+  .full .cols.game .sec[data-name="emblems"], .full .cols.game .sec[data-name^="base-"], .full .cols.game .sec[data-name="ladder"] { order: 6; }
+  .full .cols.game .sec[data-name="scout"] { order: 7; }
+  .full .cols.offer, .full .cols.nogame { grid-template-columns: minmax(0, 1fr); }
+  .full.mode-nogame .cols.nogame > .col.right { order: -1; }  /* the card first, the comps table after it */
+}
+@media (max-width: 999.98px) {
+  .full .offer-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* a phone (under 600px): one compact column */
+@media (max-width: 599.98px) {
+  .full #app { padding: 8px 8px 16px; gap: 8px; }
+  .full #app > .topbar.appbar { margin: -8px -8px 0; }
+  .full #app > .old-program { margin: 0 -8px; }
+  .full .cols, .full .col, .full .cols.game { gap: 8px; }
+  .full .panel { padding: 10px 12px; border-radius: 10px; }
+  .full .shop-grid { gap: 4px; }
+  .full .slot { padding: 6px 2px 4px; }
+  .full .slot .face.s48 { width: 40px; height: 40px; }
+  .full .slot .nm { font-size: 14px; }
+  .full .slot .tag { font-size: 12px; text-align: center; }
+  .full .alt-faces .face.s36 { width: 32px; height: 32px; }
+}

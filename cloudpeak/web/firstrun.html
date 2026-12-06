@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>云巅教练 · 取数据</title>
+  <!-- The packaged app's first run (cloudpeak/firstrun.py): what `setup` fetches, with its progress. Self-contained
+       but for the mark (/static/logo.svg, which firstrun.app serves itself): it is served before the panel exists. -->
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+  <style>
+    :root { color-scheme: light dark;
+            --bg: light-dark(#f6f1e6, #12151c); --card: light-dark(rgba(255, 255, 255, 0.88), #1a1f29);
+            --line: light-dark(rgba(118, 110, 94, 0.28), #2a2f3a); --text: light-dark(#1e222e, #e6e9ef);
+            --dim: light-dark(#5e6370, #8a93a6); --pre: light-dark(#f0ece2, #0d1016);
+            --ok: light-dark(#1a804c, #5cc28a); --bad: light-dark(#b8342c, #e0795c);
+            --run: light-dark(#b36a10, #e8b14a); --accent: linear-gradient(180deg, #e2c778, #c4a656); }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 Inter, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; }
+    main { max-width: 760px; margin: 0 auto; padding: 40px 16px 48px; }
+    h1 { font-size: 22px; margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+    h1 img { width: 32px; height: 32px; flex: none; }
+    .sub { color: var(--dim); margin: 0 0 24px; }
+    ol { list-style: none; padding: 0; margin: 0 0 20px; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+         box-shadow: 0 12px 30px light-dark(rgba(40, 44, 60, 0.05), rgba(0, 0, 0, 0.22)); }
+    li { display: grid; grid-template-columns: 28px 1fr auto; gap: 4px 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+    li:first-child { border-top: 0; }
+    .mark { font-weight: 700; text-align: center; }
+    .title { font-weight: 600; }
+    .secs { color: var(--dim); font-variant-numeric: tabular-nums; }
+    .text { grid-column: 2 / 4; color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
+    li.ok .mark { color: var(--ok); } li.failed .mark, li.skipped .mark { color: var(--bad); } li.running .mark { color: var(--run); }
+    li.failed .text { color: var(--bad); }
+    #say { min-height: 24px; margin: 0 0 16px; }
+    #say.bad { color: var(--bad); }
+    .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 20px; }
+    button { font: inherit; font-weight: 700; padding: 8px 18px; border-radius: 8px; border: 1px solid transparent; background: var(--accent); color: #16141a; cursor: pointer; }
+    button.plain { background: transparent; color: var(--text); border-color: var(--line); font-weight: 500; }
+    button[hidden] { display: none; }
+    pre { margin: 0; padding: 12px 14px; max-height: 220px; overflow: auto; background: var(--pre); border: 1px solid var(--line);
+          border-radius: 10px; color: var(--dim); font: 12px/1.5 Consolas, "Microsoft YaHei UI", monospace; white-space: pre-wrap; }
+    .foot { color: var(--dim); font-size: 12px; margin-top: 16px; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1><img src="/static/logo.svg" alt="">云巅教练：准备数据</h1>
+  <p class="sub">第一次运行要取赛季数据、榜单、阵容统计和图标，要几分钟（作者机器上 3–8 分钟）。只读取公开数据，不上传任何东西；取好后自动打开面板。</p>
+  <ol id="steps"></ol>
+  <p id="say"></p>
+  <div class="buttons">
+    <button id="retry" hidden>重试没成功的</button>
+    <button id="go" class="plain" hidden>先打开面板（缺的那几块会是空的）</button>
+  </div>
+  <pre id="lines"></pre>
+  <p class="foot" id="foot"></p>
+</main>
+<script>
+  'use strict';
+  const MARK = { waiting: '·', pending: '·', running: '…', ok: '✓', failed: '✗', skipped: '–' };
+  const $ = (id) => document.getElementById(id);
+  let posting = false;
+
+  function row(step) {
+    const li = document.createElement('li');
+    li.className = step.status;
+    const parts = [['mark', MARK[step.status] || '·'], ['title', step.title],
+                   ['secs', step.seconds == null ? '' : `${Math.round(step.seconds)} 秒`], ['text', step.text || '']];
+    for (const [cls, text] of parts) {
+      const el = document.createElement('span');
+      el.className = cls;
+      el.textContent = text;
+      li.appendChild(el);
+    }
+    return li;
+  }
+
+  function show(v) {
+    if (v.phase === 'ready') { location.replace('/'); return; }
+    $('steps').replaceChildren(...(v.steps || []).map(row));
+    const lines = v.lines || [];
+    const pre = $('lines');
+    const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+    pre.textContent = lines.join('\n');
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+    const say = {
+      idle: '准备中…',
+      fetching: '正在取数据…',
+      done: '都取好了，正在打开面板…',
+      starting: '正在打开面板…',
+      partial: '有几样没取到（见上面）。可以重试；也可以先打开面板，缺的那几块是空的，网络好了再从托盘图标的菜单「重新取数据」。',
+      failed: '没取到赛季数据，面板还打不开。检查网络后点「重试没成功的」。',
+      error: `面板没能打开：${v.error || ''}。可以再试一次；还不行就从托盘图标的菜单「退出」，看日志（下面写着在哪）。`,
+    }[v.phase] || v.phase;
+    $('say').textContent = say;
+    $('say').className = ['partial', 'failed', 'error'].includes(v.phase) ? 'bad' : '';
+    $('retry').hidden = !['partial', 'failed'].includes(v.phase);
+    $('go').hidden = !['partial', 'error'].includes(v.phase);
+    $('go').textContent = v.phase === 'error' ? '再试一次打开面板' : '先打开面板（缺的那几块会是空的）';
+    $('foot').textContent = `版本 ${v.version || ''} · 数据和设置在 ${v.home || ''}` + (v.log ? ` · 日志 ${v.log}` : '');
+  }
+
+  async function poll() {
+    try {
+      const res = await fetch('/api/firstrun', { cache: 'no-store' });
+      if (res.ok) show(await res.json());
+    } catch (e) { /* the app is starting or quitting: ask again */ }
+    setTimeout(poll, 700);
+  }
+
+  async function post(name) {
+    if (posting) return;
+    posting = true;
+    try { await fetch(`/api/firstrun/${name}`, { method: 'POST' }); } catch (e) { /* the next poll shows the state */ }
+    posting = false;
+  }
+
+  $('retry').addEventListener('click', () => post('retry'));
+  $('go').addEventListener('click', () => post('continue'));
+  poll();
+</script>
+</body>
+</html>

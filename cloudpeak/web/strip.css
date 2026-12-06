@@ -1,0 +1,125 @@
+/* The game strip: designed at 560 x 250 CSS px, opaque. Smallest text 12px, the stars on the hexes too. In the
+   strip window (/strip?fit=1: html.fit, strip.js) the frame is laid out at that size and scaled to the window,
+   whatever the game's resolution and the display scaling (980 x 438 physical px on a 4K game: 12px text is 21
+   physical px; 490 x 219 on a 1080p game: 10.5). The comp card's 's' size lives here; panel.css has the rest of the card. */
+html, body.strip-page { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: light-dark(rgb(241, 242, 244), #0f1218); }
+.s-frame { position: relative; width: 100vw; height: 100vh; display: flex; overflow: hidden; transform-origin: 0 0; }
+.strip { flex: 1 1 auto; min-width: 0; height: 100%; overflow: hidden; background: light-dark(rgb(241, 242, 244), #0f1218); border: 1px solid light-dark(rgb(214, 209, 198), #3a4458); padding: 5px 10px 6px;
+  display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text); }
+.strip .s-idle { font-size: 15px; padding: 8px 2px; }
+.strip .s-idle.has-read { display: flex; align-items: center; gap: 8px; }
+.strip .s-stale { font-size: 18px; font-weight: 800; color: #fff; background: var(--red); border-radius: 6px; padding: 1px 10px; flex: none; }
+/* a screen reading this game has not given (strip.js readingsNote): at the right end of the first row, never
+   folded away and never cut - it does not shrink (the row's own text gives way to it), strip.js gives it the form
+   that fits the row, and in a row with no room for it it is a line of its own under that row (.own) */
+.strip .s-read { margin-left: auto; flex: 0 0 auto; max-width: 62%; font-size: 14px; font-weight: 700; line-height: 1.5;
+  color: var(--orange); background: light-dark(rgba(224, 162, 74, 0.156), rgba(224, 162, 74, 0.12)); border: 1px solid var(--orange); border-radius: 6px; padding: 0 8px; }
+.strip .s-read.own { margin-left: 0; align-self: flex-start; max-width: 100%; }
+.strip.stale .s-call, .strip.stale .s-pick { display: none; }
+.strip.stale > :not(.s-stale) { opacity: 0.4; filter: grayscale(0.8); }
+
+/* the rail: the strip's controls in its top right corner (strip.js drawRail), beside the first line, whose right
+   half is empty for all but the longest calls; that line - whichever is first: the call, the pick, the stale bar
+   - ends where the rail starts (--rail-w, measured by strip.js); the lines under it start below the rail. Each
+   control is 30 design px high from the strip's top edge - the screen's top edge on a borderless game - and 47 to
+   61 wide: at least 41 x 26 physical px on a 1080p game (measured in the strip window). They act on the plan,
+   which lives on the server, so they stay lit while the data is stale. The last one in the strip window, 收起, is
+   what is left of the window once collapsed (stripwin cuts the window down to its rect). */
+.s-rail { position: absolute; top: 0; right: 0; z-index: 2; height: 31px; display: flex; gap: 4px; padding: 1px 6px 0 0; }
+.s-frame.no-rail .s-rail { display: none; }
+.s-ctl { height: 100%; margin: 0; padding: 0 9px; display: flex; align-items: center; justify-content: center; white-space: nowrap;
+  border: 1px solid light-dark(rgb(214, 209, 198), #46516a); border-top: 0; border-radius: 0 0 7px 7px; background: light-dark(rgb(230, 232, 235), #1e2534); color: var(--soft); font: inherit; font-size: 14px;
+  font-weight: 700; line-height: 1; cursor: pointer; }
+.s-ctl.on { border-color: var(--gold); color: var(--gold); background: light-dark(rgba(214, 165, 58, 0.208), rgba(214, 165, 58, 0.16)); }
+.s-ctl.off { color: var(--muted); opacity: 0.45; cursor: default; }
+.s-ctl.warn { border-color: var(--red); color: #fff; background: var(--red); }  /* 展开 while the data is stale */
+/* 展开 while a screen reading is missing: filled with the 读不到 note's orange (the plain 展开 is a gold outline), and a
+   dark dot in its top right corner */
+.s-ctl.read { position: relative; border-color: var(--orange); color: #15181f; background: var(--orange); }
+.s-ctl.read::after { content: ''; position: absolute; top: 4px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: light-dark(rgb(238, 239, 241), #15181f); }
+.s-frame:not(.no-rail) .strip > :first-child { margin-right: var(--rail-w, 118px); }
+.s-name .chip { flex: none; }
+
+.strip .verb { font-size: 15px; padding: 0 8px; border-width: 1px; border-radius: 6px; line-height: 1.4; }
+.s-call, .s-pick { display: flex; align-items: center; gap: 8px; min-width: 0; flex: none; height: 28px; }
+.s-call .t { font-size: 20px; font-weight: 800; line-height: 1.2; }
+.s-call .t.tone-roll { color: var(--orange); } .s-call .t.tone-allin { color: var(--red-text); }
+.s-call .t.tone-level { color: var(--accent); } .s-call .t.tone-save { color: var(--green-text); }
+.s-call .nm { font-size: 15px; font-weight: 700; white-space: nowrap; }
+.s-call .soft { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-pick .nm { font-size: 20px; font-weight: 800; color: var(--gold); }
+.strip .letter { font-size: 17px; min-width: 28px; padding: 0 5px; border-width: 1px; line-height: 1.3; flex: none; }
+.s-sub { font-size: 13px; color: var(--soft); flex: none; }
+/* the carousel's / armory's 给 <unit> <item> when the first row beside the rail has no room for it (strip.js giveLine) */
+.s-give { font-size: 13px; color: var(--soft); flex: none; line-height: 1.35; }
+
+/* the card, small */
+.strip .ccard.size-s { --hex-w: 30px; --hex-h: 34px; border-width: 1px; border-radius: 9px; padding: 5px 8px; gap: 0; background: light-dark(rgb(235, 236, 239), #181d27); height: auto;
+  flex: 1 1 auto; min-height: 0; }
+.strip .ccard.size-s.compact { --hex-w: 24px; --hex-h: 27px; }
+/* the offer's small card has no room above its board: the stars sit on the hexes' top edge */
+.strip .ccard.size-s.compact .board-wrap { padding-top: 2px; }
+.strip .ccard.size-s.compact .hex-stars { top: 0; }
+.strip .size-s .cc-body { grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
+.strip .size-s .board-wrap { gap: 3px; padding: 6px 3px 0; }  /* the first row's stars in the top padding */
+.strip .size-s .hex-cell { margin-right: 1px; }
+.strip .size-s .hex-stars { font-size: 12px; top: -4px; letter-spacing: -2px; }
+.strip .size-s .hex-cell.carry::before { inset: -2px; }
+.strip .size-s .hex-cell.hit::after { inset: -4px; filter: blur(3px); }
+.strip .size-s .hex-name, .strip .size-s .hex-name.long { width: 100%; font-size: 12px; line-height: 1.05; }
+.strip .size-s .unplaced { gap: 4px; padding-top: 9px; }
+.strip .ccard.no-unplaced .unplaced { display: none; }
+.strip .size-s .unplaced .face.s24 { width: 22px; height: 22px; }
+.strip .size-s .up-stars { font-size: 12px; top: -7px; letter-spacing: -2px; }
+.strip .size-s .cc-right { gap: 3px; }
+.s-name { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 800; min-width: 0; white-space: nowrap; }
+.s-name .chip { font-size: 12px; padding: 0 5px; }
+.s-row { display: flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; overflow: hidden; min-width: 0; }
+.s-row .k { color: var(--muted); width: 2.4em; flex: none; }
+.s-row .cn { margin-right: 2px; }
+/* the strip's added rows (strip.js, 2026-11-30): the gear line in two lines at most, the next foe's odds in colour, the
+   target's fixing reason after it, an item of the carousel's order not read on it dimmed */
+.s-row.s-gear { align-items: flex-start; white-space: normal; }
+.s-gear .s-gear-t { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+.s-gear .chip { flex: none; }
+.s-foe .t-win { color: var(--green-text); }
+.s-foe .t-even { color: var(--orange); }
+.s-foe .t-lose { color: var(--red-text); }
+.s-status .s-fix { margin-left: 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.s-call .nm.off { opacity: 0.5; text-decoration: line-through; }
+
+.s-buy { display: flex; align-items: center; gap: 6px; font-size: 14px; border-top: 1px dashed var(--line); padding-top: 4px; white-space: nowrap; overflow: hidden;
+  flex: none; min-width: 0; }
+.s-buy .k { color: var(--muted); flex: none; }
+.s-buy .k.sep { margin-left: 8px; }
+.s-buy .soft { font-size: 13px; }
+.s-buy .more-n { font-size: 13px; padding: 0 2px; }
+
+.s-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; flex: none; }
+.s-slot { border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; display: flex; flex-direction: column; gap: 1px; background: light-dark(rgb(235, 236, 239), #181d27); min-width: 0; }
+.s-slot.top { border-color: var(--gold); }
+.s-slot .h { display: flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; min-width: 0; }
+.s-slot .lt { margin-left: auto; font-size: 13px; font-weight: 900; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; flex: none; }
+.s-slot .r { font-size: 12px; }
+.s-slot .r.rr-reroll { color: var(--gold); } .s-slot .r.rr-free { color: var(--blue-text); } .s-slot .r.rr-keep { color: var(--green-text); }
+.s-foot { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden; border-top: 1px dashed var(--line); padding-top: 3px; flex: none; }
+
+/* /strip opened in a normal browser window (taller than the strip window, or narrower than it): the strip as
+   tall as its content and at most 720px wide; under 540px its rows wrap and the card's right side goes under
+   the board instead of being cut. The strip window scales the design instead (html.fit): none of this applies
+   there, whatever its size in CSS px (980 x 438 on a 4K game at 100%, 280 x 125 on a 1080p game at 175%). */
+@media (min-height: 400px), (max-width: 539.98px) {
+  html:not(.fit), html:not(.fit) body.strip-page { height: auto; min-height: 100vh; overflow: visible; }
+  html:not(.fit) .s-frame { height: auto; max-width: 720px; width: 100%; overflow: visible; }
+  html:not(.fit) .strip { height: auto; min-height: 0; max-width: 720px; overflow: visible; }
+  html:not(.fit) .strip .ccard.size-s { flex: none; }
+  html:not(.fit) .strip .size-s .board-wrap { padding-bottom: 4px; }  /* the shop glow under the last row stays inside the card */
+}
+@media (max-width: 539.98px) {
+  html:not(.fit) .s-call, html:not(.fit) .s-pick { height: auto; min-height: 28px; flex-wrap: wrap; row-gap: 2px; }
+  html:not(.fit) .s-call .t, html:not(.fit) .s-call .soft, html:not(.fit) .s-pick .nm, html:not(.fit) .strip .s-sub, html:not(.fit) .strip .s-row .ell,
+  html:not(.fit) .s-slot .r, html:not(.fit) .s-foot .ell { white-space: normal; overflow: visible; }
+  html:not(.fit) .s-row, html:not(.fit) .s-buy, html:not(.fit) .s-foot { flex-wrap: wrap; white-space: normal; overflow: visible; row-gap: 2px; }
+  html:not(.fit) .strip .size-s .cc-body { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  html:not(.fit) .s-slots { grid-template-columns: minmax(0, 1fr); }
+}

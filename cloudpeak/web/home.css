@@ -1,0 +1,283 @@
+/* The home page (home.js): the full view out of a game - 开局准备 (上一局, 准备好了没有, 赛前置顶) and its lists (阵容表,
+   一图流, 海克斯评级, 装备). The app's shell is app.css's (the bar, the page's title, panels, the tool row's search box,
+   segments and buttons): this file maps its tokens to it and keeps the layouts. Tokens measured from the reference front page (colours, panel, tile, type sizes); the background is a
+   CSS gradient in its palette, the marks are our cached portraits / icons or CSS. Everything is scoped to .home (and
+   body.mode-nogame), so panel.css and the in-game layouts are untouched. The page scrolls; nothing is clipped: names
+   wrap, lists wrap, the card's hexes scale with the box it is in (container query units). */
+
+body.full.mode-nogame {
+  height: auto; min-height: 100vh; overflow-x: hidden; overflow-y: auto;
+  background: var(--app-page-bg); background-attachment: fixed;
+}
+body.mode-nogame #app { height: auto; min-height: 100vh; padding: 0; display: block; overflow: visible; font-size: 14px; }
+
+.home {
+  --h-text: var(--app-text);
+  --h-muted: var(--app-muted);
+  --h-gold: var(--app-gold);
+  --h-badge: var(--app-gold);
+  --h-panel: var(--app-panel);
+  --h-line: var(--app-line);
+  --h-ring: var(--app-ring);
+  --h-tile: light-dark(rgba(255, 255, 255, 0.78), rgba(38, 39, 39, 0.52));
+  --h-tile-hover: light-dark(rgba(250, 243, 228, 0.95), rgba(60, 58, 52, 0.62));
+  --h-dark: var(--app-dark);
+  --h-s1: rgb(239, 143, 149); --h-s2: rgb(223, 111, 125);
+  --h-a1: rgb(241, 194, 106); --h-a2: rgb(221, 167, 69);
+  --h-b1: rgb(132, 205, 178); --h-b2: rgb(86, 170, 140);
+  --h-c1: rgb(140, 176, 230); --h-c2: rgb(98, 138, 204);
+  --h-d1: rgb(170, 172, 182); --h-d2: rgb(132, 134, 146);
+  --h-gutter: var(--app-gutter);
+  --h-max: var(--app-max);
+  --h-gap: clamp(12px, 2vw, 20px);
+  --h-pad: clamp(14px, 2.4vw, 24px);
+  font-family: var(--app-font);
+  color: var(--h-text); font-size: 14px; line-height: 1.45; min-width: 0;
+}
+.home [hidden] { display: none !important; }
+.home .grow { flex: 1 1 auto; }
+.home button { font: inherit; color: inherit; }
+.home .h-wrap { width: min(100% - 2 * var(--h-gutter), var(--h-max)); margin: 0 auto; }
+
+/* ---------- the bar: the app's (app.css .appbar, nav.js appBar), sticky over the page; where the game stands ---------- */
+.h-nav { position: sticky; top: 0; z-index: 40; }
+.home .old-program { position: sticky; top: var(--app-bar-h); z-index: 39; }
+.h-stale { background: #b5544f; color: #fff; font-weight: 700; font-size: 13px; padding: 3px 10px; border-radius: 6px; overflow-wrap: anywhere; }
+/* a game on screen that the client log does not name (view.readings between games): 读不到：客户端日志 */
+.h-unread { color: light-dark(rgb(148, 97, 25), #e0a24a); border: 1px solid #e0a24a; background: light-dark(rgba(224, 162, 74, 0.156), rgba(224, 162, 74, 0.12)); font-weight: 700; font-size: 13px; padding: 2px 10px; border-radius: 6px; white-space: nowrap; }
+.h-pill { font-size: 12px; color: var(--h-badge); background: light-dark(rgba(214, 180, 95, 0.169), rgba(214, 180, 95, 0.13)); border-radius: 6px; padding: 2px 8px; white-space: nowrap; }
+
+.h-ico { width: 24px; height: 24px; border-radius: 5px; object-fit: cover; flex: none; vertical-align: middle; }
+
+/* ---------- 开局准备: two columns from 900px (上一局 and 准备好了没有 | 赛前置顶), one under it ---------- */
+.h-main { padding-bottom: 48px; }
+.h-prep { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--h-gap); align-items: start; }
+.h-prep-col { display: flex; flex-direction: column; gap: var(--h-gap); min-width: 0; }
+.h-last-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.h-out-txt { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; flex: 1 1 220px; min-width: 0; }
+.h-out-txt b { font-size: 20px; color: var(--h-text); }
+.h-last .h-out-txt span { color: var(--h-muted); overflow-wrap: anywhere; }
+.h-ready-list { display: flex; flex-direction: column; gap: 2px; }
+.h-ready-row { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 4px 14px; align-items: baseline; padding: 7px 4px; border-top: 0.57px solid light-dark(rgba(176, 172, 162, 0.45), rgba(76, 77, 79, 0.45)); }
+.h-ready-row:first-child { border-top: 0; }
+.h-ready-k { font-size: 14px; color: var(--h-muted); white-space: nowrap; }
+.h-ready-v { display: inline-flex; align-items: center; gap: 7px; font-size: 15px; overflow-wrap: anywhere; min-width: 0; }
+.h-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: currentColor; box-shadow: 0 0 6px currentColor; }
+.h-ready-row.t-ok .h-ready-v { color: light-dark(rgb(30, 128, 82), rgb(120, 214, 170)); }
+.h-ready-row.t-warn .h-ready-v { color: light-dark(rgb(157, 109, 16), rgb(240, 196, 110)); }
+.h-ready-row.t-bad .h-ready-v { color: light-dark(rgb(150, 31, 23), #f0a39e); font-weight: 700; }
+.h-ready-row.t-muted .h-ready-v { color: var(--h-muted); }
+.h-ready-row.t-muted .h-dot { box-shadow: none; opacity: 0.6; }
+/* Live coach standby hero banner on the front page */
+.h-standby { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px 24px; padding: 18px 22px; margin-bottom: var(--h-gap);
+  border-left: 4px solid light-dark(rgb(30, 128, 82), rgb(110, 210, 160));
+  background: light-dark(linear-gradient(110deg, rgba(47, 138, 92, 0.08), rgba(255, 255, 255, 0.72) 55%), linear-gradient(110deg, rgba(79, 154, 116, 0.14), rgba(19, 20, 22, 0.78) 55%)); }
+.h-standby.t-warn { border-left-color: light-dark(rgb(176, 118, 22), rgb(240, 196, 110));
+  background: light-dark(linear-gradient(110deg, rgba(214, 165, 58, 0.11), rgba(255, 255, 255, 0.72) 55%), linear-gradient(110deg, rgba(224, 162, 74, 0.15), rgba(19, 20, 22, 0.78) 55%)); }
+.h-standby.t-bad { border-left-color: light-dark(rgb(168, 42, 34), #e5837c);
+  background: light-dark(linear-gradient(110deg, rgba(181, 84, 79, 0.12), rgba(255, 255, 255, 0.72) 55%), linear-gradient(110deg, rgba(181, 84, 79, 0.18), rgba(19, 20, 22, 0.78) 55%)); }
+.h-standby.t-gold { border-left-color: var(--h-gold);
+  background: light-dark(linear-gradient(110deg, rgba(170, 143, 60, 0.11), rgba(255, 255, 255, 0.72) 55%), linear-gradient(110deg, rgba(214, 180, 95, 0.14), rgba(19, 20, 22, 0.78) 55%)); }
+.h-standby-main { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1 1 320px; }
+.h-standby-head { display: flex; align-items: center; gap: 10px; }
+.h-standby-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: light-dark(rgb(30, 128, 82), rgb(110, 210, 160));
+  box-shadow: 0 0 0 4px light-dark(rgba(47, 138, 92, 0.16), rgba(110, 210, 160, 0.22)); }
+.h-standby.t-warn .h-standby-dot { background: light-dark(rgb(176, 118, 22), rgb(240, 196, 110)); box-shadow: 0 0 0 4px rgba(224, 162, 74, 0.2); }
+.h-standby.t-bad .h-standby-dot { background: light-dark(rgb(168, 42, 34), #e5837c); box-shadow: 0 0 0 4px rgba(181, 84, 79, 0.22); }
+.h-standby.t-gold .h-standby-dot { background: var(--h-gold); box-shadow: 0 0 0 4px rgba(214, 180, 95, 0.2); }
+.h-standby-title { font-size: 18px; font-weight: 800; color: var(--h-text); }
+.h-standby-desc { font-size: 14px; color: var(--h-muted); }
+.h-standby-caps { display: flex; flex-wrap: wrap; gap: 6px; }
+.h-cap { font-size: 12px; font-weight: 600; color: var(--h-text); padding: 4px 10px; border-radius: 999px;
+  border: 0.57px solid var(--h-line); background: light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.05)); white-space: nowrap; }
+.h-pin-empty { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.h-pin-empty .h-msg { font-size: 15px; color: var(--h-text); }
+.h-pin-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.h-pin-foot .h-msg { font-size: 12px; }
+.h-panel { padding: var(--h-pad); }  /* its look: app.css .app-panel */
+.h-phead { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 16px; min-width: 0; }
+.h-pleft { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.h-ptitle { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.h-ptitle h2, .h-vtitle h2 { margin: 0; font-size: clamp(18px, 2.2vw, 22px); font-weight: 700; }
+.h-badge { display: inline-flex; align-items: center; font-size: 12px; font-weight: 800; color: var(--h-badge); background: light-dark(rgba(214, 180, 95, 0.169), rgba(214, 180, 95, 0.13)); border-radius: 6px; padding: 4px 7px;
+  line-height: 1; white-space: nowrap; letter-spacing: 0.5px; }
+.h-badge.green { color: light-dark(rgb(40, 133, 90), rgb(120, 214, 170)); background: light-dark(rgba(120, 214, 170, 0.156), rgba(120, 214, 170, 0.12)); }
+.h-psub { font-size: 12px; color: var(--h-muted); }
+.home .h-more { flex: none; background: none; border: 0; color: var(--h-badge); font-size: 12px; padding: 2px 0; cursor: pointer; white-space: nowrap; border-radius: 4px; }
+.home .h-more:hover { text-decoration: underline; background: none; }
+.h-msg { color: var(--h-muted); font-size: 14px; }
+.h-msg.block-error { color: light-dark(rgb(142, 38, 32), #e07a74); }
+.h-howto { line-height: 1.6; }
+.h-howto.small { font-size: 12px; margin-top: 10px; }
+
+/* ---------- comp tiles (赛前置顶) ---------- */
+.h-tile { display: flex; align-items: center; gap: 8px; min-height: 72px; min-width: 0; padding: 8px 8px 8px 10px; text-align: left; background: var(--h-tile); border: 0.57px solid var(--h-line);
+  border-radius: 12px; cursor: pointer; position: relative; }
+.h-tile:hover { background: var(--h-tile-hover); border-color: light-dark(rgba(170, 143, 60, 0.7), rgba(203, 180, 108, 0.7)); }
+.h-tile.pinned { border-color: light-dark(rgba(170, 143, 60, 0.85), rgba(203, 180, 108, 0.85)); }
+.h-tile-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+/* the name on one line (its whole name in the tooltip), the stats on one line */
+.h-tile-name { font-size: 15px; font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.h-tile-meta { font-size: 12px; color: var(--h-muted); white-space: nowrap; letter-spacing: -0.3px; }
+.h-chev { color: var(--h-muted); font-size: 16px; flex: none; margin-left: -2px; }
+.h-tile .h-hex { width: 40px; height: 50px; }
+.h-pin { position: absolute; top: -8px; right: 8px; font-size: 12px; font-weight: 800; color: var(--h-dark); background: var(--app-gold-grad); border-radius: 5px; padding: 1px 6px;
+  box-shadow: 0 1px 4px light-dark(rgba(40, 44, 60, 0.16), rgba(0, 0, 0, 0.4)); }
+.h-rank { flex: none; font-size: 12px; font-weight: 800; color: var(--h-badge); min-width: 1.4em; text-align: center; }
+
+/* the carry in a hexagon, its frame in the unit's cost colour */
+.h-hex { position: relative; flex: none; width: 43px; height: 54px; clip-path: polygon(0 27%, 50% 0, 100% 27%, 100% 73%, 50% 100%, 0 73%); background: #8c96a8;
+  display: inline-flex; align-items: center; justify-content: center; }
+.h-hex.c1 { background: #8c96a8; } .h-hex.c2 { background: #3f9a5e; } .h-hex.c3 { background: #3d7cc9; } .h-hex.c4 { background: #a35bd1; } .h-hex.c5 { background: #d6a53a; }
+.h-hex img { position: absolute; inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); object-fit: cover; clip-path: polygon(0 27%, 50% 0, 100% 27%, 100% 73%, 50% 100%, 0 73%); }
+.h-hex.no-icon::after { content: ''; position: absolute; inset: 2px; background: light-dark(rgb(228, 230, 233), #232a38); clip-path: polygon(0 27%, 50% 0, 100% 27%, 100% 73%, 50% 100%, 0 73%); }
+.h-hex-name { position: relative; z-index: 1; font-size: 12px; line-height: 1.15; text-align: center; padding: 2px 4px; max-width: 4.6em; overflow-wrap: anywhere; }
+.h-hex.sm { width: 32px; height: 40px; }
+/* no portrait cached: the name in a cost-coloured box as big as it needs (a hexagon would cut a 12px name) */
+.h-hex.no-icon { clip-path: none; border-radius: 8px; }
+.h-hex.no-icon::after { clip-path: none; border-radius: 6px; }
+.h-hex.no-icon { width: auto; height: auto; min-width: 43px; min-height: 54px; padding: 2px; }
+.h-hex.sm.no-icon { min-width: 32px; min-height: 40px; }
+
+/* ---------- an item's holders and their letters (装备 #items) ---------- */
+.h-holder { position: relative; display: inline-flex; flex: none; }
+.h-letter { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; font-size: 12px; font-weight: 900; line-height: 1; padding: 3px 4px; border-radius: 5px;
+  color: var(--h-dark); background: linear-gradient(180deg, var(--h-d1), var(--h-d2)); flex: none; }
+.h-letter.l-S { background: linear-gradient(180deg, var(--h-s1), var(--h-s2)); }
+.h-letter.l-A { background: linear-gradient(180deg, var(--h-a1), var(--h-a2)); }
+.h-letter.l-B { background: linear-gradient(180deg, var(--h-b1), var(--h-b2)); }
+.h-letter.l-C { background: linear-gradient(180deg, var(--h-c1), var(--h-c2)); }
+.h-letter.corner { position: absolute; top: -8px; right: -9px; font-size: 12px; padding: 1px 3px; min-width: 15px; box-shadow: 0 0 0 1.5px light-dark(rgba(40, 44, 60, 0.252), rgba(5, 6, 9, 0.9)); }
+
+/* ---------- pins ---------- */
+.h-pin-list { display: flex; flex-direction: column; gap: 10px; }
+.h-pin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.h-pin-row.first .h-tile { box-shadow: 0 0 0 1px var(--h-gold) inset; }
+
+/* the augment icons have a black square behind the art: lighten melts it into the dark page, as the reference's */
+.h-arow-ico { width: 48px; height: 48px; border-radius: 10px; flex: none; object-fit: cover; mix-blend-mode: lighten; }
+
+/* ---------- full lists (阵容表 / 海克斯评级 / 装备 / 一图流) ---------- */
+.h-count { font-size: 12px; color: var(--h-muted); margin-bottom: 4px; }
+.h-group { font-size: 15px; font-weight: 700; margin: 18px 0 8px; color: var(--h-text); }
+.h-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+/* the comps table (阵容表): compact cost pills in the tool row, one tier band per tier (left gradient tier badge +
+   wrapping row of square carry portraits, cleaner without per-tile tier stickers), and the picked comp's card below */
+.h-costtabs { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 9px; border: 0.57px solid var(--h-line);
+  background: light-dark(rgba(255, 255, 255, 0.72), rgba(10, 12, 18, 0.45)); }
+.home .h-costtab { height: 28px; padding: 0 10px; justify-content: center; border-radius: 6px; border: 1px solid transparent; background: transparent; font-size: 13px; font-weight: 700;
+  cursor: pointer; color: var(--h-muted); white-space: nowrap; transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease; }
+.home .h-costtab.c1 { color: light-dark(rgb(74, 84, 102), rgb(186, 196, 212)); }
+.home .h-costtab.c2 { color: light-dark(rgb(34, 126, 74), rgb(110, 205, 150)); }
+.home .h-costtab.c3 { color: light-dark(rgb(24, 84, 160), rgb(120, 174, 240)); }
+.home .h-costtab.c4 { color: light-dark(rgb(112, 36, 172), rgb(198, 144, 244)); }
+.home .h-costtab.c5 { color: light-dark(rgb(156, 112, 16), rgb(238, 196, 98)); }
+.home .h-costtab:hover { background: light-dark(rgba(28, 34, 52, 0.055), rgba(255, 255, 255, 0.06)); }
+.home .h-costtab.on { background: light-dark(rgba(214, 180, 95, 0.24), rgba(214, 180, 95, 0.18)); border-color: currentColor; }
+.home .h-costtab.c0.on { color: var(--h-gold); border-color: var(--h-gold); }
+.h-rank-grid { display: flex; flex-direction: column; gap: 10px; padding: 10px; background: var(--h-panel); border: 0.57px solid var(--h-line); border-radius: var(--app-radius); }
+.h-rank-band { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 0; border-radius: 10px; overflow: hidden;
+  background: light-dark(rgba(30, 36, 56, 0.028), rgba(255, 255, 255, 0.025)); border: 0.57px solid light-dark(rgba(118, 110, 94, 0.18), rgba(76, 77, 79, 0.35)); }
+.h-rank-tier { display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 900; color: var(--h-dark); min-height: 76px;
+  background: linear-gradient(180deg, var(--h-d1), var(--h-d2)); }
+.h-rank-tier.t-S { background: linear-gradient(180deg, var(--h-s1), var(--h-s2)); }
+.h-rank-tier.t-A { background: linear-gradient(180deg, var(--h-a1), var(--h-a2)); }
+.h-rank-tier.t-B { background: linear-gradient(180deg, var(--h-b1), var(--h-b2)); }
+.h-rank-tier.t-C { background: linear-gradient(180deg, var(--h-c1), var(--h-c2)); }
+.h-rank-tier.t-D { background: linear-gradient(180deg, var(--h-d1), var(--h-d2)); }
+.h-rank-row { display: flex; flex-wrap: wrap; gap: 16px 16px; padding: 14px 14px 12px; align-items: flex-start; }
+.home .h-rtile { position: relative; flex: none; width: 58px; height: 58px; padding: 0; border-radius: 8px; border: 2px solid #8c96a8; background: light-dark(rgb(228, 230, 233), #232a38); cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease; }
+.home .h-rtile:hover { transform: translateY(-1px); box-shadow: 0 0 0 2px light-dark(rgba(170, 143, 60, 0.6), rgba(203, 180, 108, 0.6)); }
+.home .h-rtile.c2 { border-color: #3f9a5e; } .home .h-rtile.c3 { border-color: #3d7cc9; } .home .h-rtile.c4 { border-color: #a35bd1; } .home .h-rtile.c5 { border-color: #d6a53a; }
+.h-rtile img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 6px; }
+.home .h-rtile.no-icon { width: auto; height: auto; min-width: 58px; min-height: 58px; padding: 4px 6px; display: inline-flex; align-items: center; justify-content: center; }
+.h-rtile-name { font-size: 12px; line-height: 1.2; text-align: center; max-width: 5em; overflow-wrap: anywhere; }
+.home .h-rtile.sel { box-shadow: 0 0 0 2px var(--h-gold), 0 0 16px light-dark(rgba(170, 143, 60, 0.55), rgba(203, 180, 108, 0.55)); }
+/* the picked tile: a small gold triangle over it, as the reference's */
+.home .h-rtile.sel::after { content: ''; position: absolute; left: 50%; top: -13px; margin-left: -5px; border: 5px solid transparent; border-top-color: var(--h-gold); }
+/* the main trait: a small dark block with its first character (no trait icons cached) */
+.h-rtile-trait { position: absolute; right: -6px; bottom: -6px; min-width: 18px; height: 18px; padding: 0 2px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; line-height: 1; color: light-dark(rgb(31, 31, 31), #fff); background: light-dark(rgba(244, 244, 246, 0.9), rgba(10, 12, 18, 0.9)); border: 1px solid light-dark(rgba(28, 34, 52, 0.384), rgba(255, 255, 255, 0.32)); border-radius: 4px; }
+.h-rtile-trait.st-gold { border-color: light-dark(rgba(208, 151, 22, 0.75), rgba(240, 200, 110, 0.75)); }
+.h-rtile-trait.st-silver { border-color: light-dark(rgba(28, 34, 52, 0.72), rgba(200, 214, 224, 0.6)); }
+/* two tiles of one carry and one main trait: the unit that tells them apart instead of the trait */
+.home .h-rtile .face.h-rtile-unit { position: absolute; right: -6px; bottom: -6px; width: 22px; height: 22px; border-radius: 4px; box-shadow: 0 0 0 1.5px light-dark(rgba(40, 44, 60, 0.252), rgba(5, 6, 9, 0.9)); }
+.h-rtile-pin { position: absolute; top: -8px; left: -8px; font-size: 12px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 4px; color: var(--h-dark);
+  background: var(--app-gold-grad); box-shadow: 0 0 0 1.5px light-dark(rgba(40, 44, 60, 0.252), rgba(5, 6, 9, 0.9)); }
+.h-tierbox { width: 32px; height: 32px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; font-weight: 900; font-size: 16px; color: var(--h-dark); flex: none; }
+.h-rank-detail { container-type: inline-size; container-name: hcard; margin-top: 26px; padding-top: 18px; border-top: 0.57px solid var(--h-line); }
+.h-rank-hint { padding: 6px 0 18px; }
+/* the comps table's other corners: MetaTFT (no letter of its own: placed by its average place) bottom left; during a game
+   (the layer over the game page) 目标 / 备选 top left, the portrait framed */
+.h-rtile-src { position: absolute; left: -6px; bottom: -6px; min-width: 18px; height: 18px; padding: 0 3px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 800; line-height: 1; color: light-dark(rgb(24, 83, 149), rgb(156, 195, 239)); background: light-dark(rgba(244, 244, 246, 0.9), rgba(10, 12, 18, 0.9)); border: 1px solid rgba(77, 143, 214, 0.8); border-radius: 4px; }
+.h-rtile-emb { background: rgb(240, 166, 84); color: var(--h-dark); border-color: light-dark(rgb(211, 120, 19), rgb(240, 166, 84)); }  /* 转: the comp needs an emblem (转职) */
+.h-rtile-mine { position: absolute; top: -9px; left: -8px; font-size: 12px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 4px; color: var(--h-dark);
+  background: var(--app-gold-grad); box-shadow: 0 0 0 1.5px light-dark(rgba(40, 44, 60, 0.252), rgba(5, 6, 9, 0.9)); white-space: nowrap; }
+.home .h-rtile.mine { box-shadow: 0 0 0 2px var(--h-gold); }
+.h-meta-note { color: light-dark(rgb(24, 83, 149), rgb(156, 195, 239)); }
+
+.h-arows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 10px; }
+.h-arow { display: flex; gap: 12px; padding: 12px; background: var(--h-tile); border: 0.57px solid var(--h-line); border-radius: 12px; min-width: 0; }
+.h-arow-ico { width: 44px; height: 44px; }
+.h-arow-txt { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.h-arow-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.h-arow-name { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.h-arow-stages { font-size: 12px; color: var(--h-muted); }
+.h-arow-desc { font-size: 13px; color: var(--h-muted); line-height: 1.6; overflow-wrap: anywhere; }
+.h-ico-name { font-size: 12px; }
+
+.h-irows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr)); gap: 10px; }
+.h-irow { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px; background: var(--h-tile); border: 0.57px solid var(--h-line); border-radius: 12px; min-width: 0; }
+.h-irow-item { display: flex; align-items: center; gap: 10px; flex: 1 1 160px; min-width: 0; }
+.h-irow-ico { width: 44px; height: 44px; border-radius: 8px; border: 1px solid var(--h-line); flex: none; object-fit: cover; }
+.h-irow-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.h-irow-name { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.h-irow-meta { font-size: 12px; color: var(--h-muted); }
+.h-irow-holders { display: flex; flex-wrap: wrap; gap: 14px 16px; flex: 2 1 280px; padding-top: 6px; }
+.h-ihold { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.h-ihold-name { font-size: 12px; color: var(--h-muted); white-space: nowrap; }
+
+.h-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 620px), 1fr)); gap: var(--h-gap); align-items: start; }
+/* one frame: the card's own (its head has the name, the tier letter and the stats); the buttons above it */
+.h-gcard { container-type: inline-size; container-name: hcard; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.h-gbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.h-gwait { background: var(--h-panel); border: 0.57px solid var(--h-line); border-radius: 16px; }
+.h-gwait { display: flex; flex-direction: column; gap: 6px; padding: 30px 12px; }
+.h-gname { font-size: 18px; font-weight: 700; }
+
+/* ---------- the card over the page ---------- */
+.h-modal { position: fixed; inset: 0; z-index: 60; background: light-dark(rgba(245, 246, 247, 0.74), rgba(8, 9, 14, 0.74)); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  overflow-y: auto; overscroll-behavior: contain; padding: clamp(8px, 2.5vw, 36px) var(--h-gutter); }
+.h-modal-box { container-type: inline-size; container-name: hcard; max-width: 1520px; margin: 0 auto; }
+.h-modal-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.h-modal-hint { font-size: 13px; color: var(--h-muted); }
+.h-modal .h-msg { background: var(--h-panel); border-radius: 14px; padding: 30px; }
+
+/* the comp card (card.js) on this page: its own height, nothing clipped (it sizes its board by its own width); the
+   big card at most about the reference's width and centred (its hexes about the comps table's tiles), never the page's */
+.home .ccard { height: auto; max-height: none; overflow: visible; padding: clamp(10px, 1.6cqw, 20px); }
+.home .ccard.size-xl { max-width: 960px; margin-inline: auto; width: 100%; }
+.home .h-rank-detail .ccard.size-xl { max-width: none; }  /* under the comps table: its full width, edges on the rows above */
+
+/* inside the in-game 阵容表 overlay: the overlay box is already the panel frame */
+.ct-box .h-rank-grid { padding: 0; border: 0; background: none; }
+
+/* ---------- widths ---------- */
+@media (max-width: 899px) {
+  .h-prep { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 599px) {
+  .home { font-size: 13px; }
+  .h-phead { flex-wrap: wrap; }
+  .h-tile { min-height: 64px; }
+  .h-ready-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .h-pin-row { grid-template-columns: minmax(0, 1fr); }
+  .h-pin-row > .app-btn { justify-self: start; }
+  .h-rank-band { grid-template-columns: 34px minmax(0, 1fr); }
+  .h-rank-tier { font-size: 16px; min-height: 60px; }
+  .h-rank-row { padding: 10px 8px; gap: 12px; }
+  .h-modal { padding: 8px; }
+}

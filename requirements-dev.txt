@@ -1,0 +1,10 @@
+# Written by tools/lock_requirements.py from a working environment (CPython 3.11.9 on Windows AMD64); do not edit by hand.
+# the test suite: what the "dev" extra of pyproject.toml adds to requirements.txt.
+-r requirements.txt
+httpcore2==2.16.2
+httpx2==2.16.2
+iniconfig==2.3.1
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0
+truststore==0.10.5

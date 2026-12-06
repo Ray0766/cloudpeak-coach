@@ -1,0 +1,59 @@
+# The dependency manifest. The pinned versions the suite last passed with are in requirements*.txt, written
+# from a working environment by tools/lock_requirements.py; install from those (setup.bat does), not from here.
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# The project's public name is 云巅教练, published as cloudpeak-coach. The import package is cloudpeak
+# (python -m cloudpeak <command>, or the console script cloudpeak).
+name = "cloudpeak-coach"
+dynamic = ["version"]
+description = "A Teamfight Tactics in-game reference panel that reads the screen and the client's own files; it never sends input."
+readme = "README.md"
+# The code's own floor (it uses 3.10 syntax); developed and locked on CPython 3.11, Windows x64.
+requires-python = ">=3.10"
+# The owner's choice: the GNU General Public License, version 3 or later (the full text in LICENSE, as
+# https://www.gnu.org/licenses/gpl-3.0.txt gives it). "-only" instead of "-or-later" is the owner's to switch.
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+
+# What the panel, the live monitor and the screen readers import. Lower bounds are the versions in the lock.
+dependencies = [
+    "fastapi>=0.165",
+    "uvicorn[standard]>=0.54",
+    "pyyaml>=6.0.3",
+    "numpy>=2.4",
+    "opencv-python-headless>=5.1",  # cv2: imported directly (frames, icons), not only through rapidocr
+    "mss>=10.2",  # screen capture
+    # cloudpeak/ocr.py swaps the library's ONNX sessions for calm ones through private attributes
+    # (calm_sessions: _load_det_model, _load_rec_model, .session) and falls back silently when they move:
+    # held to the minor version it was written against
+    "rapidocr>=3.10,<3.11",
+    "onnxruntime>=1.32",
+    "rapidfuzz>=3.14",
+]
+
+[project.optional-dependencies]
+# The AI coach on the review page (cloudpeak/coach.py) - the only code that imports anthropic; it needs your own
+# API key in Thesis_ANTHROPIC_API_KEY and is billed per question. Everything else works without it.
+coach = ["anthropic>=2.11,<3"]
+# The test suite. httpx2 is what starlette's TestClient drives the app with; pillow draws the contact sheets
+# of the UI fit check (tests/ui/fit_check.py, which also needs Node.js and Microsoft Edge).
+dev = ["pytest>=9.2", "httpx2>=2.16", "pillow>=13.0"]
+
+[project.scripts]
+cloudpeak = "cloudpeak.cli:main"
+
+[tool.setuptools]
+packages = ["cloudpeak"]
+
+[tool.setuptools.dynamic]
+version = { attr = "cloudpeak.__version__" }
+
+[tool.setuptools.package-data]
+cloudpeak = ["web/*", "data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,19 @@
+/* 阵容表 over a game page (comptable.js): the 阵容表 page's portrait table (home.js, home.css) in a layer fixed over the game
+   page, as wide as fits (at most 1500px) and as tall as the window less a margin; only its body scrolls, up and down.
+   Nothing under 12px. Palette: app.css's tokens. */
+
+.ct-ov { position: fixed; inset: 0; z-index: 80; background: var(--app-scrim); display: flex; justify-content: center; align-items: flex-start;
+  padding: clamp(8px, 3vh, 36px) 16px; }
+.ct-ov[hidden] { display: none; }
+.ct-box { width: min(1500px, 100%); max-height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; background: var(--app-surface);
+  border: 0.57px solid var(--app-gold); border-radius: var(--app-radius); padding: 14px 18px; box-shadow: 0 22px 60px light-dark(rgba(40, 44, 60, 0.154), rgba(0, 0, 0, 0.55)); }
+.ct-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; flex: none; }
+.ct-title { font-size: 20px; font-weight: 700; letter-spacing: 1px; }
+.ct-sub { font-size: 13px; color: var(--app-muted); }
+.ct-head .grow { flex: 1 1 auto; }
+.ct-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 0 4px 6px 2px; }
+
+@media (max-width: 599.98px) {
+  .ct-ov { padding: 8px; }
+  .ct-box { padding: 10px; border-radius: 12px; }
+}

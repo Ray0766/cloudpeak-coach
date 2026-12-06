@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160" width="480" height="160" role="img" aria-label="云巅教练 cloudpeak-coach" xml:lang="zh-CN">
+  <title>云巅教练 cloudpeak-coach</title>
+  <g transform="translate(16 16) scale(0.5)">
+    <rect width="256" height="256" rx="56.32" fill="#12151c"/>
+    <polygon points="60,80 96,49.6 108,57.6 144,20 196,80" fill="#e8b14a"/>
+    <g fill="none" stroke="#f4f1e8" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="48,112 208,112"/>
+      <polyline points="116,156 60,208 204,208"/>
+      <polyline points="168,156 196,177.6"/>
+    </g>
+  </g>
+  <text x="168" y="93" font-family="'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Noto Sans SC','Source Han Sans SC','WenQuanYi Micro Hei',sans-serif" font-size="72" font-weight="700" fill="#12151c" textLength="288" lengthAdjust="spacingAndGlyphs">云巅教练</text>
+  <text x="170" y="131" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,sans-serif" font-size="21" font-weight="600" letter-spacing="6.5" fill="#5b6578" textLength="294" lengthAdjust="spacing">CLOUDPEAK COACH</text>
+</svg>

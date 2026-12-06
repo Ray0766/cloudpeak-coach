@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>云巅教练 · 游戏条</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+  <link rel="stylesheet" href="/static/panel.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/strip.css">
+</head>
+<body class="strip-page">
+  <!-- The game strip: a window over the top-left of the game screen (strip.js). #strip-frame is laid out at the
+       560 x 250 design size and scaled to the strip window (/strip?fit=1); #strip-rail holds its controls. -->
+  <div id="strip-frame" class="s-frame no-rail">
+    <div id="strip-rail" class="s-rail"></div>
+    <div id="strip" class="strip"><div class="s-idle muted">连接中…</div></div>
+  </div>
+  <script src="/static/core.js"></script>
+  <script src="/static/card.js"></script>
+  <script src="/static/nav.js"></script>  <!-- the theme (applyTheme): the strip has no bar, it follows the nav's switch -->
+  <script src="/static/strip.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+.pytest_cache/
+logs/
+# this machine's data, all of it, whatever new file appears there: the season data (sets/), the sources' caches and
+# icons (ext/, the imported expert lists in ext/academy), the statistics database and its journal, your own notes
+# (sheets/, format: docs/sheets.md), the pinned plan, the recognised account, the strip window's browser profile,
+# the verdict of selfcheck --capture on this machine's game (capture_check.json)
+/data/
+config.yaml
+*.egg-info/
+# tools/build_app.py: its build environment, downloads and intermediate files (build/app), and what it makes (dist:
+# CloudpeakCoach-Setup.exe, the app folder CloudpeakCoach/, SHA256SUMS.txt)
+build/
+dist/
+# Claude Code's own folder: the desktop app's preview settings (launch.json: absolute paths of one machine)
+# and the agents' worktrees. Nothing in it belongs to the project.
+.claude/

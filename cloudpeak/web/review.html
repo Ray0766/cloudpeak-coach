@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>云巅教练 · 赛后复盘</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <style>
+    /* KPI strip at the top of the review page */
+    .rev-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+    .rev-kpi { padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+    .rev-kpi-k { font-size: 13px; color: var(--muted); }
+    .rev-kpi-v { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.2; color: var(--text); }
+    .rev-kpi-v.gold { color: var(--accent); }
+    .rev-kpi-v.good { color: var(--green-text); }
+    .rev-kpi-sub { font-size: 12px; color: var(--muted); }
+    .rev-tabs-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 18px; }
+    .rev-tabs-bar .app-tabs { margin-bottom: 0; border-bottom: 0; }
+    .rev-panel-hidden { display: none !important; }
+
+    /* collapsible game cards: latest match open, older matches compact with final board preview */
+    #games { display: flex; flex-direction: column; gap: 14px; }
+    details.rev-game { padding: 0; overflow: hidden; }
+    details.rev-game > summary.rev-ghead { list-style: none; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 14px 18px; cursor: pointer;
+      user-select: none; }
+    details.rev-game > summary.rev-ghead::-webkit-details-marker { display: none; }
+    details.rev-game > summary.rev-ghead::before { content: none; }
+    details.rev-game > summary.rev-ghead:hover { background: light-dark(rgba(214, 180, 95, 0.07), rgba(255, 255, 255, 0.025)); }
+    details.rev-game[open] > summary.rev-ghead { border-bottom: 0.57px solid var(--line); }
+    .rev-place { display: inline-flex; align-items: center; justify-content: center; min-width: 56px; padding: 3px 10px; border-radius: 8px;
+      font-size: 14px; font-weight: 800; white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
+    .rev-place.p1 { background: var(--app-gold-grad); color: var(--app-dark); }
+    .rev-place.top4 { color: var(--green-text); background: light-dark(rgba(47, 138, 92, 0.14), rgba(79, 154, 116, 0.16)); border: 1px solid light-dark(rgba(47, 138, 92, 0.35), rgba(79, 154, 116, 0.45)); }
+    .rev-place.bot4 { color: var(--muted); background: light-dark(rgba(30, 36, 56, 0.06), rgba(255, 255, 255, 0.06)); border: 1px solid var(--line); }
+    .rev-gmeta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .rev-gtitle { font-size: 15px; font-weight: 700; color: var(--text); }
+    .rev-gsub { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 10px; }
+    .rev-preview { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+    .rev-chev { font-size: 14px; color: var(--muted); flex: none; margin-left: auto; transition: transform 0.15s ease; }
+    .rev-preview + .rev-chev { margin-left: 6px; }
+    details.rev-game[open] .rev-chev { transform: rotate(180deg); }
+    .rev-gbody { padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
+    .rev-gtools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+    .rev-offers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+    .rev-offer-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 7px; border: 0.57px solid var(--line);
+      background: var(--panel-2); color: var(--soft); font-size: 12px; }
+    .rev-offer-chip b { color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+    /* champion portraits & item icons (matching the main panel) */
+    .rev-u { display: inline-flex; flex-direction: column; align-items: center; width: 52px; gap: 2px; min-width: 0; }
+    .rev-u-pic { position: relative; display: inline-flex; }
+    .rev-face { width: 34px; height: 34px; border-radius: 6px; border: 2px solid var(--cost1); overflow: hidden; background: var(--panel-2);
+      display: inline-flex; align-items: center; justify-content: center; flex: none; }
+    .rev-face.sm { width: 28px; height: 28px; border-radius: 5px; }
+    .rev-face.c2 { border-color: var(--cost2); } .rev-face.c3 { border-color: var(--cost3); }
+    .rev-face.c4 { border-color: var(--cost4); } .rev-face.c5 { border-color: var(--cost5); }
+    .rev-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .rev-face.no-icon { width: auto; min-width: 34px; padding: 0 4px; font-size: 12px; }
+    .rev-stars { position: absolute; top: -8px; left: 50%; transform: translateX(-50%); font-size: 12px; line-height: 1; color: #f0c45a;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); letter-spacing: -1px; white-space: nowrap; }
+    .rev-u-items { display: flex; justify-content: center; gap: 1px; margin-top: -5px; position: relative; z-index: 1; min-height: 14px; }
+    .rev-ico { width: 14px; height: 14px; border-radius: 3px; border: 1px solid light-dark(rgba(40, 44, 60, 0.25), rgba(5, 6, 9, 0.9)); object-fit: cover; display: block; }
+    .rev-u-name { font-size: 12px; color: var(--soft); max-width: 52px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; line-height: 1.2; }
+
+    /* final 8 boards grid */
+    .boards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 10px; }
+    .board { background: var(--panel-2); border: 0.57px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .board.me { border-color: var(--accent); background: light-dark(rgba(214, 180, 95, 0.09), rgba(214, 180, 95, 0.06)); }
+    .board-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .board-head { font-size: 14px; font-weight: 700; color: var(--text); }
+    .board.me .board-head { color: var(--accent); }
+    .board-meta { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .board-units { display: flex; flex-wrap: wrap; gap: 8px 4px; padding-top: 6px; }
+
+    /* decision point comparison table */
+    table.points { width: 100%; min-width: 660px; border-collapse: collapse; font-size: 13px; }
+    table.points th, table.points td { border-bottom: 0.57px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+    table.points th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+    table.points td.nw { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    tr.agree td { color: var(--muted); }
+    tr.disagree td.call { color: var(--accent); font-weight: 600; }
+    .verdict-tag { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .verdict-tag.same { color: var(--green-text); background: light-dark(rgba(47, 138, 92, 0.12), rgba(79, 154, 116, 0.14)); }
+    .verdict-tag.diff { color: var(--accent); background: light-dark(rgba(214, 180, 95, 0.18), rgba(214, 180, 95, 0.14)); }
+    .table-scroll { overflow-x: auto; border: 0.57px solid var(--line); border-radius: 10px; background: light-dark(rgba(255, 255, 255, 0.45), rgba(5, 6, 9, 0.25)); }
+    .marks button { background: transparent; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; margin: 0 4px 4px 0; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+    .marks button.on { background: var(--app-gold-grad); color: var(--app-dark); border-color: transparent; font-weight: 700; }
+    .sum { font-size: 14px; color: var(--soft); }
+    .shot { max-width: 100%; margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; display: block; }
+    .reasons { font-size: 12px; color: var(--muted); margin-top: 2px; font-weight: 400; }
+    a.link { color: var(--accent); cursor: pointer; font-size: 12px; white-space: nowrap; }
+    h3 { font-size: 15px; font-weight: 700; margin: 6px 0 4px; color: var(--text); }
+
+    /* charts */
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 12px; margin-top: 6px; }
+    .chart-box { background: var(--panel-2); border: 0.57px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-x: auto; min-width: 0; }
+    .chart-title { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+    svg.chart { width: 100%; min-width: 540px; max-width: 960px; height: auto; display: block; }
+    svg.chart text { fill: var(--muted); font-size: 13px; }
+    svg.chart line.grid { stroke: var(--line); stroke-width: 1; }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; margin: 8px 0 4px; }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .legend-item.me { color: var(--accent); font-weight: 700; }
+    .swatch { width: 14px; height: 4px; border-radius: 2px; display: inline-block; }
+
+    /* AI coach */
+    .coach-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+    .coach-form select, .coach-form textarea { background: var(--app-field); color: var(--text); border: 0.57px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; }
+    .coach-form select { max-width: 100%; }
+    .coach-form textarea { width: 100%; resize: vertical; min-height: 72px; }
+    .coach-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .coach-row .app-btn:disabled { opacity: 0.5; cursor: default; }
+    .coach-answer { margin-top: 12px; white-space: pre-wrap; font-size: 14px; line-height: 1.65; }
+    .coach-answer.error { color: light-dark(rgb(149, 34, 25), #f1b0ab); background: light-dark(rgba(181, 84, 79, 0.195), rgba(181, 84, 79, 0.15)); border: 1px solid var(--bad); border-radius: 8px; padding: 8px 12px; }
+    .coach-meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .coach-history { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .coach-turn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+    .coach-turn summary { color: var(--accent); cursor: pointer; }
+    .coach-turn .a { white-space: pre-wrap; margin-top: 4px; color: var(--soft); }
+    .rev-note-box { padding: 12px 16px; font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+  </style>
+</head>
+<body>
+  <!-- the app's bar (nav.js appBar, filled by review.js): the brand and the nav lead back to the panel ("/") -->
+  <div id="appbar-host"><header class="appbar"><a class="app-brand" href="/">云巅教练</a><a class="nav-item" href="/">返回面板</a></header></div>
+  <main class="app-wrap">
+    <header class="app-head">
+      <div class="rev-tabs-bar">
+        <h1 class="app-title">赛后复盘</h1>
+        <div class="app-tabs" id="rev-tabs" role="tablist" aria-label="复盘分区">
+          <button type="button" class="on" data-tab="games" role="tab" aria-selected="true">对局记录</button>
+          <button type="button" data-tab="personal" role="tab" aria-selected="false">我 vs 大盘</button>
+          <button type="button" data-tab="coach" id="rev-tab-coach" role="tab" aria-selected="false">AI 教练</button>
+        </div>
+      </div>
+      <div class="app-sub">查看每局 8 家血量与强度曲线、终局棋盘站位与装备，以及关键回合决策点复盘。</div>
+    </header>
+    <section id="rev-kpis" class="rev-kpis"></section>
+    <div id="tab-games">
+      <div id="games"></div>
+      <section class="block app-panel rev-note-box" id="overall-box">
+        <div id="overall" class="sum"></div>
+      </section>
+    </div>
+    <div id="tab-personal" class="rev-panel-hidden">
+      <div id="personal"></div>
+    </div>
+    <div id="tab-coach" class="rev-panel-hidden">
+      <section class="block app-panel" id="coach-block">
+        <div class="block-head row">
+          <h2>AI 教练（赛后）</h2>
+          <span class="muted small">把所选这局的匿名对局数据（阶段、血量、棋盘与决策点，不含玩家名和对局号）发给 AI 教练分析</span>
+        </div>
+        <div class="coach-form">
+          <select id="coach-game" aria-label="选择要问的对局"></select>
+          <textarea id="coach-q" maxlength="500" rows="3" placeholder="比如：这局我哪一步最亏？4-1 该不该升 8？"></textarea>
+          <div class="coach-row">
+            <button id="coach-ask" type="button" class="app-btn solid">提问</button>
+            <button id="coach-clear" type="button" class="app-btn ghost">清空这局对话</button>
+            <span id="coach-status" class="muted small"></span>
+          </div>
+        </div>
+        <div id="coach-answer" class="coach-answer"></div>
+        <div id="coach-meta" class="coach-meta"></div>
+        <div id="coach-history" class="coach-history"></div>
+      </section>
+    </div>
+  </main>
+  <script src="/static/nav.js"></script>
+  <script src="/static/review.js"></script>
+</body>
+</html>

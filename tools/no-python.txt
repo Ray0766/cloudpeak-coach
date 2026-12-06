@@ -1,0 +1,1 @@
+没有找到 Python 3.10 或更新的版本。先装 Python 3.11（https://www.python.org/downloads/ ，安装时勾上 Add python.exe to PATH），再运行 setup.bat。
