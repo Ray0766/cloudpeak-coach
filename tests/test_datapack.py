@@ -50,6 +50,7 @@ def _data(root: Path) -> Path:
     _write(root, "local_identity.json", '{"me": "x"}')
     _write(root, "plan.json")
     _write(root, "ui.json")
+    _write(root, "layouts.json", '{"format": 1, "sets": {"19": {"blitz:c1": {"spots": {"DA_Ahri19": [3, 0]}}}}}')
     _write(root, "view-profile/Default/Cookies", b"c")
     db = StatsDB(root / "stats.db")
     db.conn.execute("insert into matches (match_id, source) values ('m1', 'eog')")
@@ -153,7 +154,8 @@ def test_a_file_that_is_not_a_pack_is_said_so(tmp_path):
 def test_the_names_a_pack_may_hold():
     ok = ["sets/19/setdata.json", "ext/metatft/unit-items-1100-DA_Ahri19.json", "ext/icons/hud/gold.png", "ext/blitz/raw-19.json"]
     no = ["sets/18/setdata.json", "ext/metatft/unit-items-pbe-DA_Ahri19.json", "ext/icons/../../x.png", "ext/icons/items/../a.png",
-          "ext\\icons\\items\\a.png", "/sets/19/setdata.json", "ext/academy/19/backup/1/comps.yaml", "logs/app.log", "plan.json"]
+          "ext\\icons\\items\\a.png", "/sets/19/setdata.json", "ext/academy/19/backup/1/comps.yaml", "logs/app.log", "plan.json",
+          "layouts.json"]
     assert all(dp.allowed(n, "19", "latest") for n in ok)
     assert not any(dp.allowed(n, "19", "latest") for n in no)
     assert dp.allowed("ext/metatft/comps-pbe.json", "19", "pbe") and not dp.allowed("ext/metatft/comps-1100.json", "19", "pbe")

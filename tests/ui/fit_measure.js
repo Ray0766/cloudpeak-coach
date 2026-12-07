@@ -30,7 +30,7 @@ const job = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const NAME_SEL = ['.cc-name', '.alt-name', '.crow .nm', '.slot .nm', 'table.opp td.nm > .ell', 'table.opp .comp', 'table.opp td.cp > .ell',
   '.f9-comp .ell', '.fn-name', '.face-name', '.s-name .ell', '.s-slot .nm', '.s-pick .nm', '.pick-name',
   '.alt-more', '.f9-more', '.ic-name', '.ic-more', '.s-row .cn', '.h-tile-name', '.h-hot-name', '.rev-u-name', '.cc-trait-name', '.pg-u-name', '.pg-uname b', '.pg-uname span',
-  '.cc-special-name', '.pg-sp-name'].join(',');
+  '.cc-rad-uname', '.cc-rad-iname', '.pg-sp-name'].join(',');
 // the augment descriptions the offer page's fold clamps to 2 / 1 lines (app.js offerLeft): whole in their tooltip
 const CLAMP_SEL = ['.acard.desc-2 > .desc', '.acard.desc-1 > .desc'].join(',');
 
@@ -71,6 +71,48 @@ const tablePick = {
     if (!t) return false; t.click(); return true; })()`,
   ready: `!document.querySelector('.ct-ov.open') && !!document.querySelector('.ccard .cc-head .acts button, .col .block-error')`,
 };
+// a unit on 一图流's cards (card.js unitLink): its item tables in the layer over the page (home.js drawUnit, pages.js
+// T.unitTables), on one of their tabs (装备 / 三神装 / 信息差)
+function unitTab(tab) {
+  return {
+    run: `(async () => {
+      const u = document.querySelector('.h-gallery .unit-link, .unit-link');
+      if (!u) return false;
+      u.click();
+      for (let i = 0; i < 80 && !document.querySelector('.h-unit-layer.open .app-tabs'); i += 1) await new Promise((r) => setTimeout(r, 100));
+      const b = document.querySelector('.h-unit-layer.open .app-tabs button[data-tab="${tab}"]');
+      if (b) b.click();
+      return !!b;
+    })()`,
+    ready: `!!document.querySelector('.h-unit-layer.open .pg-table, .h-unit-layer.open .pg-msg')`,
+  };
+}
+
+// a unit on 一图流's first card with a board dragged with the mouse (real input, CDP Input.dispatchMouseEvent: the page's
+// own pointer events) onto an empty hex of its second row (card.js dragBoard, home.js saveLayout): ``drag`` scrolls the
+// board into view and answers the points to press and release at (window.__drag says what it moved where); drawn
+// once the card says 我的站位 with the unit on that hex
+const dragAct = {
+  drag: `(async () => {
+    let box = null;
+    for (let i = 0; i < 80 && !(box = document.querySelector('.h-gallery .can-drag')); i += 1) await new Promise((r) => setTimeout(r, 100));
+    if (!box) return null;
+    box.scrollIntoView({ block: 'center' });
+    await new Promise((r) => setTimeout(r, 300));
+    const from = box.querySelector('.hex-cell[data-id]');
+    const to = Array.from(box.querySelectorAll('.hex-cell')).filter((c) => !c.dataset.id && c.dataset.r === '1').pop();
+    if (!from || !to) return null;
+    window.__ev = { down: 0, move: 0, up: 0, click: 0 };  // what reached the page (the report's probe can say)
+    ['pointerdown', 'pointermove', 'pointerup', 'click'].forEach((t) => document.addEventListener(t, () => { window.__ev[t.replace('pointer', '')] += 1; }, true));
+    const mid = (c) => { const r = c.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    window.__drag = { id: from.dataset.id, to: [Number(to.dataset.r), Number(to.dataset.c)], from: [Number(from.dataset.r), Number(from.dataset.c)] };
+    return { from: mid(from), to: mid(to) };
+  })()`,
+  ready: `(() => { const d = window.__drag; const b = document.querySelector('.h-gallery .can-drag'); if (!d || !b) return true;
+    const c = b.querySelector('.hex-cell[data-r="' + d.to[0] + '"][data-c="' + d.to[1] + '"]');
+    return !!c && c.dataset.id === d.id && !!b.parentNode.querySelector('.mine-tag'); })()`,
+};
+
 const ACTS = {
   // the home page's card over the page: the first pinned comp's
   card: { run: `(() => { const t = document.querySelector('.h-pin-list .h-tile'); if (t) t.click(); return !!t; })()`,
@@ -85,6 +127,8 @@ const ACTS = {
   table: tableAct,  // every comp's portrait, by tier; the layer's body scrolls
   'table-pick': tablePick,
   'comp-units': compTab('units'), 'comp-items': compTab('items'), 'comp-trios': compTab('trios'), 'comp-variants': compTab('variants'),
+  'drag-unit': dragAct,
+  'unit-items': unitTab('items'), 'unit-builds': unitTab('builds'), 'unit-gaps': unitTab('gaps'),
   'unit-open': { run: `(() => { const r = document.querySelector('.pg-urow.body'); if (r) r.click(); return !!r; })()`,
     ready: `!!document.querySelector('.pg-udetail .pg-table, .pg-udetail .pg-msg.error')` },
 };
@@ -293,7 +337,20 @@ let RUN = null;
       const shownReady = pth === '/review' ? 'true' : `typeof T !== 'undefined' && T.state && T.state.ts === ${JSON.stringify(shown.ts)}`;
       await settle(`(${shownReady}) && ${homeReady}`);
       const act = run.act && ACTS[run.act];
-      if (act) {
+      if (act && act.drag) {  // pressed, moved in steps and released with the mouse, as a player does
+        const pts = await evaluate(act.drag);
+        if (pts) {
+          const mouse = (type, [x, y], buttons) => S('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
+          await mouse('mouseMoved', pts.from, 0);
+          await mouse('mousePressed', pts.from, 1);
+          for (let i = 1; i <= 12; i += 1) {
+            await mouse('mouseMoved', [pts.from[0] + (pts.to[0] - pts.from[0]) * i / 12, pts.from[1] + (pts.to[1] - pts.from[1]) * i / 12], 1);
+            await sleep(16);
+          }
+          await mouse('mouseReleased', pts.to, 0);
+        }
+        await settle(act.ready);
+      } else if (act) {
         await evaluate(act.run);
         await settle(act.ready);
       }

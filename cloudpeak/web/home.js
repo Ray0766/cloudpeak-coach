@@ -33,6 +33,7 @@ const renderHome = (() => {
     loading: false,
     view: 'home',
     modal: null,         // {cardKey, pinIds, pinKey, name, card | error | loading}
+    unit: null,          // a card's unit whose item tables are open over the page: {id, name, ui (their tabs and filters)}
     keys: {},            // part -> what it last drew
     st: {},
     phase: 'none',
@@ -218,6 +219,91 @@ const renderHome = (() => {
 
   function closeCard() { S.modal = null; drawModal(); }
 
+  // a unit on a card (一图流's cards and the card over the page: ctx.onUnit, card.js unitLink) opens its item tables in a
+  // layer above them - the 弈子 page's own tables (pages.js T.unitTables: 装备 / 三神装 / 信息差, by kind), not a copy
+  // (Ray 2026-12-07: 一图流的时候我要点开每个弈子都能直接显示他的装备胜率). Esc or 关闭 closes it, the card stays.
+  function openUnit(u) {
+    S.unit = { id: u.id, name: u.name, ui: null };
+    drawUnit();
+  }
+
+  function closeUnit() { S.unit = null; drawUnit(); }
+
+  // my board (card.js dragBoard, cloudpeak/layouts.py; Ray 2026-12-07: 一图流上的弈子我要可以自己挪动位置): a unit dragged
+  // on a card shows at once, then as the program saved it (/api/layout answers the card as every board now shows it);
+  // 恢复推荐站位 drops the save. Every copy of the comp's board this page holds is drawn again (putBoard), and the game
+  // page's cards follow (card.js layoutSaved)
+  const BOARD_FIELDS = ['board', 'units', 'lineups', 'level_ups'];
+
+  function withBoard(old, card) {
+    const out = Object.assign({}, old);
+    BOARD_FIELDS.forEach((f) => { if (f in card) out[f] = card[f]; });
+    return out;
+  }
+
+  function putBoard(card) {
+    if (!card || !card.key) return;
+    const changed = new Set();
+    Object.keys(S.gallery).forEach((k) => {
+      const g = S.gallery[k];
+      if (g && !g.error && g.key === card.key) { S.gallery[k] = withBoard(g, card); changed.add(k); }
+    });
+    Object.keys(S.cells || {}).forEach((k) => {
+      const cell = S.cells[k];
+      if (changed.has(k) && cell && cell.isConnected && cell.comp) fillCell(cell, cell.comp);
+    });
+    const m = S.modal;
+    if (m && m.card && m.card.key === card.key) {
+      const host = S.els.modal;
+      const top = host ? host.scrollTop : 0;
+      S.modal = Object.assign({}, m, { card: withBoard(m.card, card) });
+      S.keys.modal = null;
+      drawModal();
+      if (host) host.scrollTop = top;
+    }
+    if (S.view === 'comps' && S.comps.sel && S.data) {
+      const c = (S.data.comps || []).concat(S.data.sheet || []).find((x) => x.key === S.comps.sel);
+      if (c && changed.has(c.card)) drawRankDetail(c);
+    }
+    layoutSaved(card);
+  }
+
+  async function postLayout(card, body) {
+    let r;
+    try {
+      r = await postJSON('/api/layout', body);
+    } catch (e) {
+      r = { ok: false, data: { error: '请求失败：' + e } };
+    }
+    if (r.ok && r.data.card) putBoard(r.data.card);
+    else putBoard(Object.assign({}, card, { board: Object.assign({}, card.board || {}, { layout_error: '站位没存上：' + (r.data.error || ('HTTP ' + r.status)) }) }));
+  }
+
+  function saveLayout(card, spots) {
+    putBoard(cardWithSpots(card, spots));
+    return postLayout(card, { key: card.key, spots });
+  }
+
+  function resetLayout(card) { return postLayout(card, { key: card.key, reset: true }); }
+
+  function drawUnit() {
+    const host = S.els.unit;
+    if (!host) return;
+    clear(host);
+    const m = S.unit;
+    host.hidden = !m;
+    host.classList.toggle('open', !!m);
+    if (!m) return;
+    const box = el('div', 'h-unit-box pg-pop');
+    add(box, add(el('div', 'h-modal-bar'), el('span', 'h-unit-title', (m.name || '弈子') + ' · 装备胜率'), el('span', 'grow'),
+      btn('关闭', 'app-btn ghost h-close', closeUnit, '关闭（Esc）')));
+    const body = el('div', 'h-unit-body');
+    box.appendChild(body);
+    host.appendChild(box);
+    if (T.unitTables) m.ui = T.unitTables(m.id, body, m.ui);
+    else body.appendChild(msg('装备表没有加载（pages.js）', 'block-error'));
+  }
+
   function modalBar() {
     const m = S.modal;
     const pinned = isPinned(m.pinIds);
@@ -262,7 +348,7 @@ const renderHome = (() => {
     else if (m.error) box.appendChild(msg(String(m.error).startsWith('阵容卡生成失败') ? m.error : '阵容卡生成失败：' + m.error, 'block-error'));
     else {
       const ctx = { state: S.st, view: T.view || {}, size: 'xl', live: false, key: m.cardKey, alt: null, target: null, stats: true, actions: null, inGame: false,
-        headActs: pinActs(m.pinIds, m.pinKey), seeVariant };
+        headActs: pinActs(m.pinIds, m.pinKey), seeVariant, onUnit: openUnit, onLayout: saveLayout, onLayoutReset: resetLayout };
       box.appendChild(renderCard(ctx, m.card));
     }
     host.appendChild(box);
@@ -277,6 +363,8 @@ const renderHome = (() => {
       root.appendChild(S.node);
       S.keys = {};
       S.modal = null;
+      S.unit = null;
+      drawUnit();
       return;
     }
     const node = el('div', 'home');
@@ -292,7 +380,12 @@ const renderHome = (() => {
     S.els.modal.setAttribute('role', 'dialog');
     S.els.modal.setAttribute('aria-label', '阵容卡');
     S.els.modal.addEventListener('click', (ev) => { if (ev && ev.target === S.els.modal) closeCard(); });
-    add(node, S.els.bar, S.els.old, wrap, S.els.modal);
+    S.els.unit = el('div', 'h-modal h-unit-layer');
+    S.els.unit.hidden = true;
+    S.els.unit.setAttribute('role', 'dialog');
+    S.els.unit.setAttribute('aria-label', '弈子装备胜率');
+    S.els.unit.addEventListener('click', (ev) => { if (ev && ev.target === S.els.unit) closeUnit(); });
+    add(node, S.els.bar, S.els.old, wrap, S.els.modal, S.els.unit);
     root.appendChild(node);
     S.node = node;
     S.keys = {};
@@ -311,7 +404,11 @@ const renderHome = (() => {
       if (S.view !== was && S.node && S.node.isConnected && typeof window.scrollTo === 'function') window.scrollTo(0, 0);  // another list starts at its top
     });
     window.addEventListener('popstate', () => { S.view = viewFromHash(); S.keys = {}; redrawNow(); });
-    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S.modal) closeCard(); });
+    document.addEventListener('keydown', (ev) => {  // the unit's tables first (they are over the card)
+      if (ev.key !== 'Escape') return;
+      if (S.unit) closeUnit();
+      else if (S.modal) closeCard();
+    });
   }
 
   // ------------------------------------------------------------ the bar: where the game stands, the nav
@@ -716,7 +813,7 @@ const renderHome = (() => {
     if (got === undefined) rankCard(c);
     if (got && !got.error) {
       const ctx = { state: S.st, view: T.view || {}, size: 'xl', live: false, key: c.card, alt: null, target: null, stats: true, actions: null, inGame: false,
-        headActs: pinActs(c.ids, c.key), seeVariant };
+        headActs: pinActs(c.ids, c.key), seeVariant, onUnit: openUnit, onLayout: saveLayout, onLayoutReset: resetLayout };
       host.appendChild(renderCard(ctx, got));
     } else if (got && got.error) {
       host.appendChild(msg(String(got.error).startsWith('阵容卡生成失败') ? got.error : '阵容卡生成失败：' + got.error, 'block-error'));
@@ -811,7 +908,8 @@ const renderHome = (() => {
       btn(pinned ? '取消置顶' : '置顶', pinned ? 'app-btn small' : 'app-btn small solid', () => togglePins(c.ids, c.key))));
     const got = S.gallery[c.card];
     if (got && !got.error) {
-      const ctx = { state: S.st, view: T.view || {}, size: 'm', live: false, key: c.card, alt: null, target: null, stats: true, actions: null, inGame: false };
+      const ctx = { state: S.st, view: T.view || {}, size: 'm', live: false, key: c.card, alt: null, target: null, stats: true, actions: null, inGame: false,
+        onUnit: openUnit, onLayout: saveLayout, onLayoutReset: resetLayout };  // a unit opens its item tables; dragged, it moves
       cell.appendChild(renderCard(ctx, got));
     } else if (got && got.error) {
       cell.appendChild(msg(String(got.error).startsWith('阵容卡生成失败') ? got.error : '阵容卡生成失败：' + got.error, 'block-error'));

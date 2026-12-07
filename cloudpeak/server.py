@@ -281,6 +281,7 @@ def create_app(
     comp_card: Callable[[str], dict[str, Any] | None] | None = None,
     home_data: Callable[[], dict[str, Any]] | None = None,
     theme_store: "ThemeStore | None" = None,
+    layout_store: Any = None,
 ) -> FastAPI:
     """``augment_pick(augment_id, offer_id, slot)`` records a panel click (raises ValueError when
     there is no game); ``coach_ask(game_id, question, history)`` returns ``coach.ask``'s dict (raises
@@ -288,6 +289,7 @@ def create_app(
     ``icon_dir``: the icon cache ``/api/icon`` serves from (default ``ICON_DIR``, = vision.ICON_DIR).
     ``comp_card(key)``: ``compcard.comp_card`` on the panel's bundles, None for an unknown key.
     ``home_data()``: the home page's data (``home.home_payload``); None: ``/api/home`` answers 404.
+    ``layout_store``: the comps' boards as the player moved them (``layouts.LayoutStore``); None: ``/api/layout`` answers 404.
 """
     icon_root = Path(icon_dir) if icon_dir is not None else ICON_DIR
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -599,6 +601,38 @@ def create_app(
         if card is None:
             return JSONResponse({"error": "没有这套阵容（Blitz / MetaTFT / TFT Academy 里都找不到）"}, status_code=404)
         return JSONResponse(card, headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/layout")
+    async def api_layout(request: Request) -> JSONResponse:
+        """The player's own board of a comp (layouts.py; Ray 2026-12-07: 一图流上的弈子我要可以自己挪动位置): {"key": the
+        card's key, "spots": {unit id: [row, col]}} saves it - every unit on the card's board, each on a hex of its own (a
+        move or a swap, nothing added or taken off); {"key", "reset": true} drops it (恢复推荐站位). Answers {ok, key,
+        card}: the comp's card as every board now shows it."""
+        if layout_store is None or comp_card is None:
+            return JSONResponse({"error": "未启用"}, status_code=404)
+        body, bad = await own_json(request)
+        if bad is not None:
+            return bad
+        key = body.get("key")
+        if not isinstance(key, str) or not COMP_KEY.fullmatch(key):
+            return JSONResponse({"error": "key 不合法"}, status_code=400)
+        from .layouts import clean_spots, placed_ids
+
+        try:
+            card = comp_card(key)
+        except Exception as exc:
+            return JSONResponse({"error": f"阵容卡生成失败：{type(exc).__name__}: {exc}"[:300]}, status_code=500)
+        if card is None:
+            return JSONResponse({"error": "没有这套阵容"}, status_code=404)
+        own = str(card.get("key") or key)  # a MetaTFT comp shown as its Blitz copy: saved under the board's own key
+        if body.get("reset") is True:
+            layout_store.reset(own)
+        else:
+            spots = clean_spots(body.get("spots"))
+            if spots is None or set(spots) != placed_ids(card):
+                return JSONResponse({"error": "站位不合法：只能在棋盘里移动或交换这套阵容的弈子"}, status_code=400)
+            layout_store.save(own, spots)
+        return JSONResponse({"ok": True, "key": own, "card": comp_card(key)}, headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/home")
     def api_home(request: Request) -> JSONResponse:

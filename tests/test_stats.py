@@ -182,11 +182,18 @@ def test_unit_item_table_and_loading_it_from_the_raw_cache(tmp_path):
 
     units = {"tft_set": "TFTSet19", "updated": 5, "results": [{"unit": "U", "places": _places(10, 10)}]}
     items = {"tft_set": "TFTSet19", "results": [{"itemName": "IE", "places": _places(5, 1)}]}
-    ui = {"tft_set": "TFTSet19", "items": [{"itemName": "IE-1", "places": _places(30, 10)}, {"itemName": "IE-2", "places": _places(1, 1)}]}
+    ui = {"tft_set": "TFTSet19", "items": [{"itemName": "IE-1", "places": _places(30, 10)}, {"itemName": "IE-2", "places": _places(1, 1)}],
+          "builds": [{"buildNames": "IE|BT|GB", "places": _places(20, 10)}, {"buildNames": "WM|IE|GB", "places": _places(30, 10)},
+                     {"buildNames": "IE|BT", "places": _places(50, 50)}]}
     old = {"tft_set": "TFTSet18", "items": [{"itemName": "X-1", "places": _places(1, 1)}]}
     t = unit_item_table(units, items, {"U": ui, "V": old}, "19", "metatft-pbe")
-    assert t["units"]["U"] == {"games": 80, "avg_place": 4.5} and t["updated"] == 5
-    assert t["unit_items"] == {"U": {"IE": {"games": 100, "avg_place": 3.8}}}  # "-2" rows and other sets skipped
+    assert t["units"]["U"] == {"games": 80, "avg_place": 4.5, "top4": 0.5, "win": 0.125} and t["updated"] == 5
+    # "-2" rows and other sets skipped; the rates kept (a comp's 光明装 picks show them: pages.radiant_picks)
+    assert t["unit_items"] == {"U": {"IE": {"games": 100, "avg_place": 3.8, "top4": 0.6, "win": 0.3}}}
+    # the unit's three-item builds (tanks.py builds a comp's main tank by them): the totals of all of them (a two-item
+    # board is not one), the ones of BUILD_KEEP_GAMES+ boards kept, their item ids sorted
+    assert t["unit_builds"] == {"U": {"games": 190, "avg_place": round((90 * round(370 / 90, 4) + 380) / 190, 4),
+                                      "builds": {"GB|IE|WM": {"games": 100, "avg_place": 3.8, "top4": 0.6, "win": 0.3}}}}
     assert unit_item_table({"results": []}, items, {}, "19", "m") is None
 
     for name, doc in (("units-pbe", units), ("items-pbe", items), ("unit-items-pbe-U", ui)):
@@ -196,6 +203,16 @@ def test_unit_item_table_and_loading_it_from_the_raw_cache(tmp_path):
     assert load_bundle("19", tmp_path)["unit_items"]["source"] == "metatft-pbe"  # an old bundle gets the table
     (tmp_path / "bundle-19.json").write_text(json.dumps({"source": "metatft-pbe", "comps": [], "unit_items": None}), encoding="utf-8")
     assert load_bundle("19", tmp_path)["unit_items"] is None  # a bundle that has the key is taken as written
+    # one written before the rows kept the rates: read again from the same sync's raw documents (the units document's
+    # ``updated`` the same), else as written
+    old_rows = {"source": "metatft-pbe", "set_key": "19", "updated": 5, "units": {"U": {"games": 80, "avg_place": 4.5}}, "items": {},
+                "unit_items": {"U": {"IE": {"games": 100, "avg_place": 3.8}}}}
+    (tmp_path / "bundle-19.json").write_text(json.dumps({"source": "metatft-pbe", "comps": [], "unit_items": old_rows}), encoding="utf-8")
+    assert load_bundle("19", tmp_path)["unit_items"]["unit_items"]["U"]["IE"] == {"games": 100, "avg_place": 3.8, "top4": 0.6, "win": 0.3}
+    assert load_bundle("19", tmp_path)["unit_items"]["unit_builds"]["U"]["games"] == 190  # and the builds
+    (tmp_path / "bundle-19.json").write_text(json.dumps({"source": "metatft-pbe", "comps": [], "unit_items": dict(old_rows, updated=4)}),
+                                             encoding="utf-8")
+    assert load_bundle("19", tmp_path)["unit_items"]["unit_items"]["U"]["IE"] == {"games": 100, "avg_place": 3.8}  # another sync's
 
 
 def test_sync_writes_the_unit_item_table_into_the_bundle(tmp_path):

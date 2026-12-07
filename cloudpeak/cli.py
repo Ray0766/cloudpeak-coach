@@ -258,6 +258,7 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
     from .pages_api import register_pages
     from .review import load_review, save_mark
     from .config import DATA_DIR
+    from .layouts import LayoutStore, default_path as layouts_path, use as use_layouts
     from .server import ThemeStore, create_app
     from .state import sheets_payload
     from .stats import DB_PATH, unit_alias_map
@@ -266,8 +267,9 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
     alias = unit_alias_map(setdata)
     if get_bundles is None:
         from .extstats import load_bundle
+        from .tanks import applied
 
-        get_bundles = lambda: (load_bundle(set_key), None)  # noqa: E731
+        get_bundles = lambda: applied(load_bundle(set_key), None, setdata)  # noqa: E731  # main tanks by their statistics (tanks.py)
 
     # the whole review: decision points, every write's lobby, final boards, ledgers, me vs the field
     get_review = lambda: load_review(setdata, alias=alias, bundle=get_bundles()[0], db_path=DB_PATH)  # noqa: E731
@@ -281,6 +283,9 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
         coach_ask = anon.coach(coach_ask) if coach_ask is not None else None
         frames_dir = None  # a round frame shows the lobby's real names
     names: dict[str, Any] = {}  # the candidates of the bundles in use (for the Blitz copy of a MetaTFT comp), the bundle objects themselves
+    # the comps' boards as the player moved them (layouts.py): every card built from here on (panel.card_for) uses them
+    layouts = LayoutStore(layouts_path(), set_key)
+    use_layouts(layouts)
 
     def comp_card(key: str) -> dict[str, Any] | None:  # any comp's card, from the bundles the panel uses, as the target block shows it
         from .augments import load_comp_guides
@@ -325,6 +330,7 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
         comp_card=comp_card,
         home_data=home_data,
         theme_store=ThemeStore(DATA_DIR / "ui.json"),
+        layout_store=layouts,
     )
     register_pages(app, PagesData(setdata, get_bundles, cache.get))  # the content pages (cloudpeak/pages_api.py)
     return app
@@ -497,6 +503,7 @@ def _demo_states(cfg: dict[str, Any], set_key: str, setdata: SetData, cache: She
     from .augments import load_comp_guides
     from .compcard import load_blitz_raw
     from .extstats import queue_for
+    from .tanks import applied
 
     locales = tuple(cfg["set"]["locales"])
     alias = unit_alias_map(setdata)
@@ -504,6 +511,7 @@ def _demo_states(cfg: dict[str, Any], set_key: str, setdata: SetData, cache: She
     blitz = load_blitz(set_key)
     if blitz is not None:
         link_metatft(blitz["comps"], (bundle or {}).get("comps"))
+    applied(bundle, blitz, setdata)  # main tanks built by their statistics, as live (tanks.py)
     guides = load_comp_guides(queue=queue_for(setdata.channel)) if bundle is not None else None
     blitz_raw = load_blitz_raw(set_key)
     # The game: the last recorded one with the player put back into a planning round (it is a game that ended, and

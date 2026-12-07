@@ -774,7 +774,8 @@ def hero_info(
         if not isinstance(c, dict):
             continue
         named = uid in (c.get("name_parts") or [])  # MetaTFT names a comp after its carry
-        builds = [b for b in c.get("builds") or [] if b.get("unit") == uid and (b.get("games") or 0) >= HERO_MIN_BUILD_GAMES]
+        builds = [b for b in c.get("builds") or [] if b.get("unit") == uid and (b.get("games") or 0) >= HERO_MIN_BUILD_GAMES
+                  and isinstance(b.get("avg_place"), (int, float))]  # a main tank's build put in by tanks.py has no comp average
         if not builds and not named:
             continue
         bb = min(builds, key=lambda b: b.get("avg_place") or 9) if builds else None

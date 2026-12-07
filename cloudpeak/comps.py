@@ -467,6 +467,13 @@ def _build_items(builds: dict[str, list[list[str]]]) -> tuple[dict[str, list[str
     return holders, fit
 
 
+def _left_out(items: list[str], uid: str, rules: dict[str, Any], taken: dict[str, Any], lk: Lookup) -> bool:
+    """A build the comp's effect rules leave an item out of (``items.build_reasons``; another unit's items taken)."""
+    from .items import build_reasons
+
+    return bool(build_reasons(items, uid, rules, lk, {g: t for g, t in taken.items() if t[0] != uid})[1])
+
+
 def _from_blitz(b: dict[str, Any], m: dict[str, Any] | None, lk: Lookup) -> dict[str, Any]:
     units, seen = [], set()
     for u in b.get("units") or []:
@@ -484,9 +491,22 @@ def _from_blitz(b: dict[str, Any], m: dict[str, Any] | None, lk: Lookup) -> dict
     for u in units:
         if u["items"]:
             builds.setdefault(u["id"], []).append(u["items"])
+    # the comp's effect rules (items.effect_reason, set at the load: tanks.py): a linked MetaTFT build they leave an item out
+    # of (that comp's own main carry and damage may differ) adds nothing
+    rules = b.get("effects") if isinstance(b.get("effects"), dict) else None
+    taken = (rules or {}).get("taken") or {}
     for bd in (m or {}).get("builds") or []:
         if isinstance(bd, dict) and bd.get("unit") and isinstance(bd.get("items"), list):
-            builds.setdefault(bd["unit"], []).append([str(i) for i in bd["items"]])
+            items = [str(i) for i in bd["items"]]
+            if rules and _left_out(items, bd["unit"], rules, taken, lk):
+                continue
+            builds.setdefault(bd["unit"], []).append(items)
+    # the comp's main tanks (tanks.py, set at the load): their one build is the one by their statistics, the linked
+    # MetaTFT comp's builds of them do not add to it
+    main_tanks = [u["id"] for u in sorted((u for u in b.get("units") or [] if isinstance(u, dict) and isinstance(u.get("tank"), dict)),
+                                          key=lambda u: u["tank"].get("rank") or 0)]
+    for uid in main_tanks:
+        builds[uid] = builds.get(uid, [])[:1]
     holders, fit = _build_items(builds)
     unit_picks: dict[str, dict[str, float]] = {}  # {unit: {item: share of the comp's boards where this unit carries it}}
     for it in b.get("items_stats") or []:
@@ -528,6 +548,8 @@ def _from_blitz(b: dict[str, Any], m: dict[str, Any] | None, lk: Lookup) -> dict
         "units": units,
         "carries": carries,
         "builds": builds,
+        "main_tanks": main_tanks,
+        "effects": rules,  # items.effect_rules of the comp (tanks.py)
         "holders": holders,
         "item_fit": fit,
         "traits": [t["id"] for t in b.get("traits") or [] if isinstance(t, dict) and t.get("id")],
@@ -607,6 +629,9 @@ def _from_metatft(m: dict[str, Any], lk: Lookup) -> dict[str, Any]:
         "units": units,
         "carries": build_carries(m.get("builds"), _signature(m.get("name_parts"), lk), lk),
         "builds": builds,
+        "main_tanks": [bd["unit"] for bd in sorted((bd for bd in m.get("builds") or [] if isinstance(bd, dict) and isinstance(bd.get("tank"), dict)),
+                                                   key=lambda bd: bd["tank"].get("rank") or 0)],  # tanks.py
+        "effects": m.get("effects") if isinstance(m.get("effects"), dict) else None,  # items.effect_rules (tanks.py)
         "holders": holders,
         "item_fit": fit,
         "traits": [_trait_id(t) for t in m.get("traits") or [] if isinstance(t, str)],

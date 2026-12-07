@@ -21,6 +21,7 @@ from cloudpeak.pages import (
     augment_tiers,
     comp_detail,
     comp_rows,
+    info_gaps,
     item_tiers,
     letter_for,
     load_metatft_docs,
@@ -313,6 +314,23 @@ def test_the_pages_data_answers_each_page_without_private_fields(tmp_path):
     augs = data.augments()
     assert [a["id"] for a in augs["augments"]] == ["AUG_Beta"] and augs["stages"] == ["2-1", "3-2", "4-2"]
     assert data.comps() is not None and data.comps()["comps"] is data.comps()["comps"]  # built once while the sources stay
+
+
+def test_a_units_detail_carries_its_own_row_and_the_good_builds_few_play(tmp_path):
+    """A unit on 一图流's cards opens its tables on their own (Ray 2026-12-07: 一图流的时候我要点开每个弈子都能直接显示他的
+    装备胜率): the detail carries the unit's row (name, its average place the 名次差 is against, pick) and 信息差 - the
+    builds rated S / A whose pick is under the median pick of its builds, best first (pages.info_gaps, RULE_GAP)."""
+    rows = [{"letter": "S", "pick": 0.01}, {"letter": "S", "pick": 0.2}, {"letter": "A", "pick": 0.02}, {"letter": "B", "pick": 0.001},
+            {"letter": None, "pick": 0.001}, {"letter": "A", "pick": None}, {"letter": "A", "pick": 0.03}, {"letter": "C", "pick": 0.5}]
+    # the picks' median is 0.02 (of 0.001 0.001 0.01 0.02 0.03 0.2 0.5): S / A under it, in their order; at it, above
+    # it or without a pick: out; no picks at all: none
+    assert info_gaps(rows) == [rows[0]] and info_gaps(iter(rows)) == [rows[0]] and info_gaps([{"letter": "S", "pick": None}]) == []
+    unit = pages_data(tmp_path).unit("A")
+    assert (unit["name"], unit["avg"], unit["pick"], unit["cost"]) == ("单位A", 4.5, 0.1, 1) and "名次差" in unit["rules"]["diff"]
+    mid = sorted(b["pick"] for b in unit["builds"])[len(unit["builds"]) // 2] if len(unit["builds"]) % 2 else None
+    assert unit["gaps"] == info_gaps(unit["builds"]) and (mid is None or all(b["pick"] < mid for b in unit["gaps"]))
+    assert unit["rules"]["gap"].startswith("信息差：") and "中位数" in unit["rules"]["gap"]
+    assert not any(k.startswith("_") for r in unit["gaps"] for k in r)
 
 
 def test_the_routes_answer_the_data_refuse_bad_keys_and_cross_site_and_say_what_failed(tmp_path):

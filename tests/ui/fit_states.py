@@ -20,7 +20,8 @@ import copy
 import time
 from typing import Any
 
-NAMES = ("nogame", "nogame_pins", "carousel", "offer_open", "offer_reroll", "armory", "planning_blitz", "planning_meta", "combat", "out", "stale",
+NAMES = ("nogame", "nogame_pins", "carousel", "offer_open", "offer_reroll", "armory", "planning_blitz", "planning_tank", "planning_meta", "combat",
+         "out", "stale",
          "stress", "stress_offer", "unread", "offer_unread", "carousel_unread", "said_open", "said_switched", "said_behind",
          "said_close_variant", "said_close", "picked", "picked_offer")
 # three augments picked (羁绊天梯 among them: its block on; no augment pick ahead: the card's augment row off), a hero
@@ -77,6 +78,7 @@ def load() -> tuple[dict[str, Any], Any]:
     from cloudpeak.comps import Lookup, candidates
     from cloudpeak.state import build_state
     from cloudpeak.stats import salt_for_reading, unit_alias_map
+    from cloudpeak.tanks import applied
 
     salt_for_reading()  # the fit check reads the home's data and leaves it as it was, as the demo does
     cfg = load_config()
@@ -91,6 +93,7 @@ def load() -> tuple[dict[str, Any], Any]:
     blitz = load_blitz(set_key)
     if blitz is not None:
         link_metatft(blitz["comps"], (bundle or {}).get("comps"))
+    applied(bundle, blitz, setdata)  # main tanks built by their statistics, as the demo and live
     guides = load_comp_guides(queue=queue_for(setdata.channel)) if bundle is not None else None
     blitz_raw = load_blitz_raw(set_key)
     dead = demo.demo_match(setdata, alias)
@@ -173,6 +176,16 @@ def load() -> tuple[dict[str, Any], Any]:
     keys = [f"blitz:{c.get('id')}" for c in (blitz or {}).get("comps") or []]
     pins["said"] = next((k for k in keys for st in [make(alive, trackers["none"], [k], fresh=True)] if held(st) and carries(st, same=False)),
                         pins["placed"])
+
+    def tank_out(key: str, past: int) -> bool:
+        """The card's main tank built by his statistics in place of the guide's build (tanks.py, Ray 2026-12-07), from the
+        ``past``-th of its carries on (3: not among the first three, the builds column draws him a fourth)."""
+        cs = (comp_card(key, setdata, blitz=blitz, metatft=bundle) or {}).get("carries") or []
+        return any(c.get("tank") and c["tank"].get("rank") == 0 and not c["tank"].get("same") for c in cs[past:])
+
+    # ``pins["tank"]``: a Blitz comp whose main tank's build is his statistics' and is not among its first three carries
+    # (the builds column at its fullest), locked; else one with such a main tank anywhere
+    pins["tank"] = next((k for k in keys if tank_out(k, 3)), next((k for k in keys if tank_out(k, 0)), pins["placed"]))
     one_carry: dict[str, Any] = {}
 
     def one_carry_game() -> Any:
@@ -329,6 +342,8 @@ def load() -> tuple[dict[str, Any], Any]:
             return make(alive, trackers["none"], [pins["placed"]], vision={"armory": armory}, screens={"armory": True})
         if name == "planning_blitz":
             return make(alive, trackers["none"], [pins["placed"]], vision={"bench": bench_two})
+        if name == "planning_tank":  # the target's main tank built by his statistics, the guide's build under it (tanks.py)
+            return make(alive, trackers["none"], ["lock:" + pins["tank"]], vision={"bench": bench_two})
         if name == "planning_meta":
             return make(alive, trackers["none"], [])
         if name == "picked":

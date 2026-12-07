@@ -117,16 +117,25 @@ def test_a_second_one_is_not_made_in_the_same_plan():
     assert sum(1 for i, _ in made(p) if utility_group(i) == "wound") == 1
 
 
-def test_a_utility_item_is_never_the_main_carrys():
+def test_a_utility_item_is_never_the_main_carrys_but_a_sunder_one():
+    bz = blitz(main_items=(RED, IE, SHOJ), side_items=(MORELLO,), tank_items=(WARM, EVEN))
+    p = plan([W, W, S, G], [u("M"), u("N"), u("K")], bz)
+    assert (RED, "M") not in made(p) and (IE, "M") in made(p)
+    m = p["holders"][0]
+    assert m["main"] and RED not in m["wants"] and {"item": RED, "why": "main"}.items() <= m["skipped"][0].items()
+    assert not any(k.get("item") == RED and k["unit"] == "M" for k in p["keep"])
+    # a 护甲击碎 item stays the main carry's (UTILITY_ON_MAIN, Ray 2026-12-07 「按建议定」: 物理主C 照常可以带轻语; the
+    # damage rule takes it off a magic one): his 轻语 is made, and it is the comp's 护甲击碎, the tank's 薄暮 is left out
     bz = blitz(main_items=(LW, IE, SHOJ), side_items=(MORELLO,), tank_items=(WARM, EVEN))
     p = plan([W, G, S, G], [u("M"), u("N"), u("K")], bz)
-    assert (LW, "M") not in made(p) and (IE, "M") in made(p)
-    m = p["holders"][0]
-    assert m["main"] and LW not in m["wants"] and {"item": LW, "why": "main"}.items() <= m["skipped"][0].items()
-    assert not any(k.get("item") == LW and k["unit"] == "M" for k in p["keep"])
-    # the main carry's 轻语 is a 护甲击碎 item: the tank's 薄暮 is that group's first one when its halves are in hand
-    q = plan([C, B, S, G], [u("M"), u("N"), u("K")], bz)
-    assert (EVEN, "K") in made(q) and not any(u_ == "M" and utility_group(i) for i, u_ in made(q))
+    assert (LW, "M") in made(p) and (IE, "M") in made(p) and not p["holders"][0]["skipped"]
+    k = p["holders"][2]
+    assert (k["unit"], k["skipped"][0]["item"], k["skipped"][0]["why"]) == ("K", EVEN, "item")
+    # nor while his 轻语 waits for its halves: two that make 薄暮 make no second 护甲击碎 (before 2026-12-07: the tank's
+    # 薄暮 was that group's first one)
+    for bench in ([C, B, S, G], [C, B]):
+        q = plan(bench, [u("M"), u("N"), u("K")], bz)
+        assert (EVEN, "K") not in made(q) and LW in q["holders"][0]["wants"]
 
 
 def test_without_a_utility_item_in_its_group_the_plan_is_as_before():

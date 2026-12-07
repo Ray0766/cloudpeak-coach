@@ -140,6 +140,8 @@ function fetch(url, opts) {
     const b = JSON.parse(opts.body);
     posts.push({ url, body: b });
     if (url === '/api/plan') { plan = b.comps; return reply({ comps: b.comps }, 200); }
+    // a board saved or dropped (layouts.py): the card as the program would answer it (input.layout_reply[key])
+    if (url === '/api/layout') return reply({ ok: true, key: b.key, card: (input.layout_reply || {})[b.key] || null }, 200);
     return reply({ ok: true }, 200);
   }
   if (url === '/api/icons') return reply(input.icons || {}, 200);
@@ -251,8 +253,25 @@ function report() {
       augs: card.querySelectorAll('.cc-aug').map((n) => n['aria-label']),
       traits: card.querySelectorAll('.cc-trait').map((n) => n.className.replace('cc-trait ', '') + ' ' + n.title),
       builds: card.querySelectorAll('.cc-build-items').map((g) => g.querySelectorAll('.cc-build-row').map((r) => r.children.length)),
-      // the main carry's 光装 row (its text, its tooltip), how many carries have one
-      special: (() => { const s = card.querySelectorAll('.cc-special'); return s.length ? { text: texts(s[0]), title: s[0].title, n: s.length } : null; })(),
+      // 光装推荐 (card.js radiantBlock): its head, the table's rows (6 cells, the header first), its tooltip, the items'
+      // tooltips, the portraits that open the unit's tables, how many blocks
+      special: (() => {
+        const s = card.querySelectorAll('.cc-special');
+        if (!s.length) return null;
+        const g = s[0].querySelector('.cc-rad-grid');
+        const cells = g ? g.children.map(texts) : [];
+        const rows = [];
+        for (let i = 0; i < cells.length; i += 6) rows.push(cells.slice(i, i + 6));
+        return { head: texts(s[0].querySelector('.cc-rad-head')), rows, title: s[0].title, tips: s[0].querySelectorAll('.cc-rad-item').map((n) => n.title),
+                 links: s[0].querySelectorAll('.unit-link').length, n: s.length };
+      })(),
+      // a main tank's build by his statistics (card.js tankNote): each note's rows, its last line, its tooltip, the guide's
+      // icons; the portraits of the builds shown, their tooltips
+      tank: card.querySelectorAll('.cc-tanknote').map((n) => ({ rows: n.querySelectorAll('.cc-tank-row').map(texts), foot: texts(n.querySelector('.cc-tank-foot')),
+        title: n.title, icons: n.querySelectorAll('.cc-tank-ico').length })),
+      build_faces: card.querySelectorAll('.cc-build-face').map((n) => n.title),
+      // the items the comp's effect rules left out of a build (card.js droppedNote): each note's rows and tooltip
+      dropped: card.querySelectorAll('.cc-dropped').map((n) => ({ rows: n.querySelectorAll('.cc-drop-row').map(texts), title: n.title })),
       // an augment's tier on the card: the classes of the augment row's icons (the frame) and of the text-only ones
       aug_classes: card.querySelectorAll('.cc-aug').map((n) => n.children[0].className),
       // 转职 and 要解锁 (their sections' lines), and the 转职 status chips
@@ -421,6 +440,22 @@ function homeReport(h) {
     arows: h.querySelectorAll('.h-arow').map((r) => ({ ico: (r.children[0] || {}).className, name: (r.querySelector('.h-arow-name') || {}).className,
       tag: texts(r.querySelector('.tier-tag')) })),
     modal_open: !!modal && !modal.hidden,
+    // a card's unit opened over the page (home.js openUnit, pages.js T.unitTables): its title, head, tabs (* = on), the
+    // table's rows and notes; null while closed
+    unit_layer: (() => {
+      const l = h.querySelector('.h-unit-layer');
+      if (!l || l.hidden) return null;
+      const tabBox = l.querySelector('.app-tabs');
+      return { title: texts(l.querySelector('.h-unit-title')), head: texts(l.querySelector('.pg-uhead')),
+        tabs: tabBox ? tabBox.querySelectorAll('BUTTON').map((b) => b.textContent + (has(b, 'on') ? '*' : '')) : [],
+        rows: Math.max(0, l.querySelectorAll('TR').length - 1), notes: l.querySelectorAll('.pg-note').map(texts) };
+    })(),
+    unit_links: h.querySelectorAll('.unit-link').length,
+    // my board (card.js mineLine / dragBoard): the line under each card's board, the units marked 新 (gained since), the
+    // boards a unit can be dragged on
+    boards_mine: h.querySelectorAll('.board-mine').map(texts),
+    fresh: h.querySelectorAll('.fresh').map((n) => n.dataset.id + ':' + texts(n.querySelector('.hex-new'))),
+    can_drag: h.querySelectorAll('.can-drag').length,
     // the card head's actions (置顶 / 取消置顶, text buttons) and the bar's (关闭)
     modal_buttons: (() => { const head = modal ? modal.querySelector('.cc-head') : null; const acts = head ? head.querySelector('.acts') : null;
       return btns(acts).filter(Boolean).concat(btns(h.querySelector('.h-modal-bar'))); })(),

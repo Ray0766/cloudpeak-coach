@@ -200,8 +200,14 @@ _UTILITY_OF = {i: g for g, (_n, ids) in UTILITY_GROUPS.items() for i in ids}
 # They go to a side carry or a tank, not the main carry (owner: "一般都是给能大范围挂减益效果的副C或者副T"). The data
 # disagrees for the two single-target items: MetaTFT's unit table (data/ext/metatft/bundle-19.json, 2026-11-30) has 最后的轻语 on 51% of 烬's and 39% of
 # 金克丝's games and 虚空之杖 on 43% of 萨勒芬妮's, all main carries; 莫雷洛秘典 sits on casters (萨勒芬妮 28%, 弗拉基米尔 25%,
-# 梅尔 19%), 日炎 / 薄暮 / 离子火花 on tanks. Kept as the owner's rule; False lets the main carry take them again.
+# 梅尔 19%), 日炎 / 薄暮 / 离子火花 on tanks. Kept as the owner's rule; False lets the main carry take them again. One of the
+# comp's effect rules since 2026-12-07 (``effect_reason`` "main"): the cards leave them out of the main carry's build too.
 UTILITY_OFF_MAIN = True
+# Groups the rule above leaves to the main carry (Ray 2026-12-07, 「按建议定」 on the lead's suggestion: 减护甲类装备（最后的
+# 轻语这类护甲击碎）不受「主C 不带功能装」这条限制，物理主C 照常可以带轻语；法伤阵容的主C 由「伤害类型不对」那条排除). The
+# data above agrees: 最后的轻语 is on 51% of 烬's and 39% of 金克丝's games. A magic comp's main carry still drops it by the
+# damage rule (``DAMAGE_OF_GROUP``); 重伤 and 魔抗击碎 stay off the main carry.
+UTILITY_ON_MAIN = ("sunder",)
 
 
 # Units whose own ability (or unique trait) applies a utility group's effect: a comp that fields one needs no item of
@@ -250,6 +256,155 @@ def unit_utility(setdata: SetData | None) -> dict[str, tuple[str, ...]]:
 def utility_group(item_id: Any) -> str | None:
     """The ``UTILITY_GROUPS`` key of a utility item (a radiant one as its base item), else None."""
     return _UTILITY_OF.get(base_item(item_id)) if isinstance(item_id, str) else None
+
+
+# ------------------------------------------------------------------ the comp's effect rules
+#
+# One rule set for the utility items of every recommendation (Ray 2026-12-07, on 天才 · 玛尔扎哈 · 艾克: 很显然这个蚂蚱是自带
+# 减魔抗的，这个阵容不需要出减法抗装备；而且主C是法伤，主T为什么要带薄暮). Before the best build by the statistics is
+# picked, a utility item (``UTILITY_GROUPS``) is left out of a unit's build when (``effect_reason``, in this order):
+# * "main": the unit is the comp's main carry (``UTILITY_OFF_MAIN``, the owner's rule of 2026-11-30, folded in here), but
+#   for a 护甲击碎 item (``UTILITY_ON_MAIN``: a physical main carry takes 最后的轻语; a magic one drops it by "damage");
+# * "damage": its group lowers a resistance the comp's damage does not meet (``DAMAGE_OF_GROUP``: 护甲击碎 only meets
+#   physical damage, 魔抗击碎 only magic; the comp's damage is its main carry's, ``unit_damage``);
+# * "ability": a unit of the comp applies the effect with its ability or own trait (``unit_utility``: 玛尔扎哈's 禁忌魔音
+#   "对1格范围内的敌人施加持续4秒的30%魔抗击碎", set data 2026-12-07);
+# * "item": another unit's build in the comp, or an earlier item of the same build, has an item of the group already.
+# The three effects do not stack (each item's set data text names one 30% 击碎 or 33% 重伤; 虚空之杖: "这个效果不会叠加"),
+# so a second source is an item that gives nothing of what it is for. The builds are walked main carry, the guide's other
+# carries, the main tanks (their builds picked by the statistics after the filter, tanks.py), then the rest, so the
+# guide's carries keep their items and a build picked from statistics gives way. 重伤 meets any damage.
+DAMAGE_OF_GROUP = {"sunder": "physical", "shred": "magic"}
+DAMAGE_NAMES = {"physical": "物理伤害", "magic": "魔法伤害"}
+# the client's role ids (set data 2026-12-07, 128 units): DA_Role_Attack* (Fighter, Tank, Caster, Marksman, Assassin,
+# Specialist) are built with attack damage items and deal physical damage, DA_Role_Magic* magic; the rest (HybridSpecialist,
+# HybridTank, DA_MysticalInstrumentRole, none) go by their ability text
+_ROLE_DAMAGE = (("DA_Role_Attack", "physical"), ("DA_Role_Magic", "magic"))
+_DAMAGE_WORDS = {"physical": "物理伤害", "magic": "魔法伤害"}
+RULE_EFFECTS = ("功能装按阵容过滤，过滤之后再按统计挑：护甲击碎装只给主C打物理伤害的阵容，魔抗击碎装只给打魔法伤害的阵容"
+                "（看主C的职业，职业不分物理魔法时看技能写的伤害）；弈子技能自带、或阵容里别的弈子已经带了的同类效果"
+                "（重伤 / 护甲击碎 / 魔抗击碎，效果不叠加）不再多带一件；重伤、魔抗击碎装不给主C，物理主C 照常带护甲击碎装（最后的轻语）")
+WHY_NAMES = {"main": "功能装不给主C", "damage": "伤害类型不对", "ability": "技能已有", "item": "已有同类"}
+
+
+def _champ(setdata: Any, uid: str | None) -> Any:
+    champs = getattr(setdata, "champs", None)
+    if isinstance(champs, dict):
+        return champs.get(uid)
+    return next((c for c in getattr(setdata, "champions", None) or [] if c.id == uid), None)
+
+
+def unit_damage(uid: str | None, setdata: Any) -> str | None:
+    """The damage a unit deals, "physical" / "magic": by its client role (``_ROLE_DAMAGE``), else by its ability text
+    (the more often named of 物理伤害 / 魔法伤害), else None (both as often, or no text: the damage rule does not apply)."""
+    c = _champ(setdata, uid)
+    if c is None:
+        return None
+    role = str(getattr(c, "role", "") or "")
+    for prefix, kind in _ROLE_DAMAGE:
+        if role.startswith(prefix):
+            return kind
+    text = " ".join((getattr(c, "ability_desc", None) or {}).values())
+    n = {k: text.count(w) for k, w in _DAMAGE_WORDS.items()}
+    return None if n["physical"] == n["magic"] else max(n, key=n.get)
+
+
+def _ability_pct(uid: str, g: str, setdata: Any) -> str:
+    """The strength the unit's ability text gives the effect ("30%"), "" when it names none."""
+    import re
+
+    c = _champ(setdata, uid)
+    text = " ".join((getattr(c, "ability_desc", None) or {}).values()) if c is not None else ""
+    m = re.search(r"(\d+)%\s*" + _UTILITY_WORDS[g], text)
+    return m.group(1) + "%" if m else ""
+
+
+def effect_rules(unit_ids: Iterable[str], main: str | None, setdata: Any) -> dict[str, Any]:
+    """A comp's effect rules (the section's rule) from its units and its main carry: ``{main, damage, damage_name,
+    abilities: {group: [unit, its strength text]}, rule}`` (stored on a comp as ``effects``)."""
+    sd = getattr(setdata, "setdata", setdata)
+    covers = unit_utility(sd)
+    abilities: dict[str, list[str]] = {}
+    for uid in unit_ids:
+        for g in covers.get(uid, ()):
+            abilities.setdefault(g, [uid, _ability_pct(uid, g, sd)])
+    damage = unit_damage(main, setdata)
+    return {"main": main, "damage": damage, "damage_name": DAMAGE_NAMES.get(damage or ""), "abilities": abilities, "rule": RULE_EFFECTS}
+
+
+def effect_reason(item: str, uid: str, rules: dict[str, Any] | None, lk: Any,
+                  taken: dict[str, tuple[str, str]] | None = None) -> dict[str, Any] | None:
+    """Why ``item`` is left out of ``uid``'s build in the comp of ``rules`` (``effect_rules``; the section's rule), None
+    when it stays: ``{item, name, group, why ("main" / "damage" / "ability" / "item"), text}``. ``taken``: {group: (unit,
+    item)} the builds walked before have (the same item on the same unit is no second source)."""
+    g = utility_group(item)
+    if not g or not rules:
+        return None
+    name, gname = lk.item_name(item), UTILITY_GROUPS[g][0]
+
+    def out(why: str, text: str) -> dict[str, Any]:
+        return {"item": item, "name": name, "group": g, "why": why, "text": f"{name}：{text}"}
+
+    if UTILITY_OFF_MAIN and uid == rules.get("main") and g not in UTILITY_ON_MAIN:
+        return out("main", f"{gname}装不给主C")
+    need, dmg = DAMAGE_OF_GROUP.get(g), rules.get("damage")
+    if need and dmg and dmg != need:
+        return out("damage", f"{gname}只对{DAMAGE_NAMES[need]}有用，本阵容主C打{DAMAGE_NAMES[dmg]}")
+    by = (rules.get("abilities") or {}).get(g)
+    if by:
+        pct = by[1] if len(by) > 1 and by[1] else ""
+        return out("ability", f"{lk.unit_name(by[0])}的技能已有{f' {pct} ' if pct else ''}{gname}，效果不叠加")
+    t = (taken or {}).get(g)
+    if t and tuple(t) != (uid, base_item(item)):
+        return out("item", f"{lk.unit_name(t[0])}已带{lk.item_name(t[1])}（{gname}），效果不叠加")
+    return None
+
+
+def build_reasons(items: Iterable[str], uid: str, rules: dict[str, Any] | None, lk: Any,
+                  taken: dict[str, tuple[str, str]] | None = None) -> tuple[list[str], list[dict[str, Any]]]:
+    """``items`` of ``uid``'s build split by ``effect_reason`` (an earlier item of the build counts as taken): (the items
+    that stay, the reasons of those left out)."""
+    seen = dict(taken or {})
+    keep, out = [], []
+    for i in items:
+        r = effect_reason(i, uid, rules, lk, seen)
+        if r is None:
+            keep.append(i)
+            g = utility_group(i)
+            if g and g not in seen:
+                seen[g] = (uid, base_item(i))
+        else:
+            out.append(r)
+    return keep, out
+
+
+def take_build(items: Iterable[str], uid: str, taken: dict[str, tuple[str, str]]) -> None:
+    """``taken`` (``effect_reason``) with the utility items of ``uid``'s build."""
+    for i in items:
+        g = utility_group(i)
+        if g and g not in taken:
+            taken[g] = (uid, base_item(i))
+
+
+def comp_rules(comp: dict[str, Any] | None, lk: Any, main: str | None = None) -> dict[str, Any] | None:
+    """The effect rules of a candidate (``comps``): those set at the load (``effects``, tanks.py), else from its units and
+    main carry; ``main``: the main carry the caller holds to (the rules follow it)."""
+    if not comp:
+        return None
+    from .comps import main_carry
+
+    rules = comp.get("effects") if isinstance(comp.get("effects"), dict) else None
+    main = main or main_carry(comp)
+    if rules is None or rules.get("main") != main:
+        units = [u.get("id") if isinstance(u, dict) else u for u in comp.get("units") or []]
+        rules = effect_rules([u for u in units if u], main, lk)
+    return rules
+
+
+def group_ok(g: str, rules: dict[str, Any] | None) -> bool:
+    """The group's effect meets the comp's damage (``DAMAGE_OF_GROUP``; any group without rules or a known damage)."""
+    need, dmg = DAMAGE_OF_GROUP.get(g), (rules or {}).get("damage")
+    return not (need and dmg and dmg != need)
 
 
 # Armory consumables (setdata.armory_items), rules from their lookup descriptions (2026-11-24):
@@ -368,6 +523,7 @@ class _Ctx:
         self.kinds = {i.id: i.kind for i in setdata.items}
         self._priors: dict[str, float] = {}
         self._carries: list[dict[str, Any]] | None = None
+        self._lk: Any = None
         self.missing: list[str] = []
         if self.match is None:
             self.missing.append("不在对局中，或还没有读到结算文件：没有你的棋盘和对手的装备")
@@ -418,6 +574,25 @@ class _Ctx:
             out["proxy"] = proxy
         return out
 
+    def radiant(self, unit_id: str, item_id: str) -> dict[str, Any] | None:
+        """A radiant item on a unit by the comp card's 光明装 rule (pages.radiant_row: the item's own row of at least
+        RADIANT_MIN_GAMES boards, its 名次差 against the unit's boards without it, shrunk), so the strip's radiant choice
+        and the card's 光明装 picks are one answer (2026-12-07); None without such a row (``gain`` then, as before)."""
+        if self.table is None or self.kind(item_id) != "radiant":
+            return None
+        from .comps import Lookup
+        from .pages import radiant_row
+
+        if self._lk is None:
+            self._lk = Lookup(self.setdata)
+        return radiant_row(unit_id, item_id, self.table, self._lk)
+
+    def comp_units(self) -> set[str]:
+        """The target comp's units (its Blitz guide's, else MetaTFT's: the card's, whose 光明装 picks rank them)."""
+        if self.blitz_comp is not None:
+            return {u["id"] for u in self.blitz_comp.get("units") or [] if isinstance(u, dict) and u.get("id")}
+        return {u for u in (self.meta_comp or {}).get("units") or [] if isinstance(u, str)}
+
     def prior(self, unit_id: str) -> float:
         """The unit's mean item gain (``stats.unit_prior_gain``): small samples shrink toward it."""
         if unit_id not in self._priors:
@@ -435,6 +610,13 @@ class _Ctx:
             best = max(builds, key=lambda b: b.get("games") or 0)
             return list(best["items"]), "metatft"
         return [], None
+
+    def effects(self) -> dict[str, Any] | None:
+        """The target comp's effect rules (``effect_rules``, set at the load: tanks.py), None without them."""
+        for c in (self.blitz_comp, self.meta_comp):
+            if isinstance((c or {}).get("effects"), dict):
+                return c["effects"]
+        return None
 
     def comp_holder(self, unit_id: str, item_id: str) -> dict[str, Any] | None:
         """Blitz: the item on this unit inside the target comp vs the comp's average."""
@@ -615,6 +797,14 @@ def _stat_text(stat: dict[str, Any] | None) -> str:
             f"{'好' if better else '差'} {abs(stat['gain']):.2f} 名" + ("（光明版无数据，用普通版）" if stat.get("proxy") else ""))
 
 
+def _radiant_text(rad: dict[str, Any]) -> str:
+    """A radiant item on a unit as the comp card's 光明装 picks put it (``_Ctx.radiant``)."""
+    d = rad["diff"]
+    rates = "".join(f"，{name} {rad[k] * 100:.1f}%" for k, name in (("win", "登顶率"), ("top4", "前四率")) if isinstance(rad.get(k), (int, float)))
+    return (f"MetaTFT {rad['games']:,} 局，名次差 {d:+.2f}（比这个弈子不带它{'好' if d < 0 else '差'} {abs(d):.2f} 名）{rates}"
+            "（和阵容卡的光明装推荐同一口径）")
+
+
 def next_items(unit_id: str, held: Sequence[str], ctx: _Ctx, top: int = NEXT_TOP) -> list[dict[str, Any]]:
     """The next completed items for one carry: ordinary craftable items not yet held, by value
     (shrunk MetaTFT gain on this unit, + BIS_BONUS when the comp guide lists it). Items without
@@ -625,6 +815,8 @@ def next_items(unit_id: str, held: Sequence[str], ctx: _Ctx, top: int = NEXT_TOP
     if (full and not held_components) or "DA_ThiefsGloves" in held:
         return []
     bis, bis_src = ctx.bis(unit_id)
+    rules = ctx.effects()  # a utility item the target comp's effect rules leave out for this unit is no next item
+    taken = (rules or {}).get("taken") or {}
     held_left = list(held)
     bis_left = []
     for i in bis:  # guide items not yet held (copies counted)
@@ -638,6 +830,8 @@ def next_items(unit_id: str, held: Sequence[str], ctx: _Ctx, top: int = NEXT_TOP
             continue
         in_bis = it.id in bis_left
         if it.id in held and not in_bis:
+            continue
+        if utility_group(it.id) and effect_reason(it.id, unit_id, rules, ctx, taken) is not None:
             continue
         if full and not any(c in held_components for c in it.composition):
             continue
@@ -723,6 +917,11 @@ def who_gains(item_id: str, ctx: _Ctx, top: int = HOLDERS_TOP, include_planned: 
         entry: dict[str, Any] = {"unit": u["id"], "name": ctx.unit_name(u["id"]), "star": u.get("star"),
                                  "on_board": not u.get("planned"), "carry": u["id"] in carry_ids, "value": _value(stat, in_bis),
                                  "bis": in_bis, "metatft": stat, "text": ("攻略推荐；" if in_bis else "") + _stat_text(stat)}
+        rad = ctx.radiant(u["id"], item_id) if kind == "radiant" else None
+        if rad is not None:  # the comp card's 光明装 rule (its own row, enough boards): the card and the strip agree
+            entry["value"] = round(-rad["_key"] + (BIS_BONUS if in_bis else 0.0), 3)
+            entry["radiant"] = {k: v for k, v in rad.items() if not k.startswith("_")}
+            entry["text"] = ("攻略推荐；" if in_bis else "") + _radiant_text(rad)
         if kind == "emblem":
             fit = emblem_fit(item_id, u, ctx.board, ctx.setdata)
             if not fit["valid"]:
@@ -738,6 +937,12 @@ def who_gains(item_id: str, ctx: _Ctx, top: int = HOLDERS_TOP, include_planned: 
     rank = {u: k for k, u in enumerate(carry_ids)}
     if kind == "emblem":
         out.sort(key=lambda e: (not e["trait"]["activates"], not e["carry"], -e["value"]))
+    elif kind == "radiant":
+        # the comp card's 光明装 rule first (its own row: ``radiant``), the target's units before others, carry or not -
+        # the card ranks the comp's units so (pages.radiant_picks) and the strip is to give its answer; then as before
+        comp = ctx.comp_units()
+        out.sort(key=lambda e: ("radiant" not in e, "radiant" in e and e["unit"] not in comp, "radiant" not in e and not e["carry"],
+                                -e["value"], rank.get(e["unit"], 99), not e["on_board"]))
     else:
         out.sort(key=lambda e: (not e["carry"], -e["value"], rank.get(e["unit"], 99), not e["on_board"]))
     return out[:top]
@@ -1108,6 +1313,12 @@ def armory_choice(offered: Iterable[Any], match: dict[str, Any] | None, setdata:
     ctx = _Ctx(match, setdata, bundle, blitz, target_comp_id)
     opts = [_armory_option(str(i), ctx, components) for i in offered or [] if i]
     opts.sort(key=lambda o: (o.get("value") is None, -(o.get("value") or 0.0)))
+    # among the scored radiant items, the ones the comp card's 光明装 rule scores (its own row on the holder: ``who_gains``)
+    # before the ones scored by their ordinary version, which the card leaves out: the strip gives the card's answer.
+    # They keep the places radiant items had, so the order against the other kinds is the values' as before.
+    at = [k for k, o in enumerate(opts) if o.get("kind") == "radiant" and o.get("value") is not None]
+    for k, o in zip(at, sorted((opts[k] for k in at), key=lambda o: ("radiant" not in (o.get("best") or {}), -o["value"]))):
+        opts[k] = o
     return {"options": opts, "pick": opts[0]["id"] if opts and opts[0].get("value") is not None else None,
             "as_of": as_of(match), "missing": ctx.missing,
             "note": "value = 估计比该棋子平均多赢的名次（MetaTFT 终局持有统计，小样本向该棋子装备的平均增益收缩；攻略推荐加 "
@@ -1195,12 +1406,14 @@ def component_plan(hand: dict[str, Any] | None, setdata: SetData, bundle: dict[s
 
     Items go to the target's holders only (``comps.item_carriers``: its main carry, side carries, tanks); a fielded
     unit outside them is a filler (挂件) and gets nothing. Utility items (``UTILITY_GROUPS``): one per group, none
-    while one of its group is in hand (a completed copy anywhere) or planned, never for the main carry
-    (``UTILITY_OFF_MAIN``). Missing wound comes before the main carry, missing sunder and shred immediately after.
+    while one of its group is in hand (a completed copy anywhere) or planned, and none the comp's effect rules leave out
+    (``effect_reason``: never for the main carry, a resistance shred the comp's damage does not meet, an effect a unit's
+    ability applies). Missing wound comes before the main carry, missing sunder and shred immediately after.
     The side holder is chosen by ``_first_of_kind_rank``.
 
     Returns ``{available, target: {key, name, units} | None, carry, carry_name, holders: [{unit, name, role, role_name,
-    main, tank, on_board, build, shown_build, wants, still, skipped: [{item, name, why ("main" / "same_kind"), group, have}],
+    main, tank, on_board, build, shown_build, wants, still, skipped: [{item, name, why ("main" / "damage" / "item": the main carry's
+    build has its group / "same_kind"), group, have, text}],
     room, utility_fills, fill}], utility_fills, utility_fill,
     parts: {build item: its two components}, held: [component copy], completed: [completed copy in hand], utility:
     {group: {name, items: [{id, name}], have: {item, name, where, planned} | None}}, build: [row], keep: [row],
@@ -1280,6 +1493,14 @@ def component_plan(hand: dict[str, Any] | None, setdata: SetData, bundle: dict[s
                             "skipped": [], "room": room, "made": Counter(lk.base_item(a["item"]) for a in assigned)})
     ctx = _Ctx({"me": {"board": [dict(u) for u in fielded.values()]}}, setdata, bundle, blitz,
                (comp.get("blitz_id") or comp.get("metatft_id") or comp.get("id")) if comp else None)
+    rules = comp_rules(comp, lk)  # the comp's effect rules (the main carry, its damage, the abilities)
+    # the main carry's utility items the rules leave him (``UTILITY_ON_MAIN``: a physical one's 最后的轻语) are the comp's
+    # effect of their group, made or still wanted: no other holder's item of it is made (``tanks.fit_comp`` walks the main
+    # carry first; a comp loaded through ``tanks.apply`` has those items out of the other builds already)
+    main_taken: dict[str, tuple[str, str]] = {}
+    for h in holders:
+        if h["main"]:
+            take_build([i for i in h["build"] if effect_reason(i, h["unit"], rules, lk) is None], h["unit"], main_taken)
 
     def free(cid: str, where: str = "bench", unit: str | None = None, but: str | None = None) -> dict[str, Any] | None:
         for p in pool:
@@ -1372,8 +1593,10 @@ def component_plan(hand: dict[str, Any] | None, setdata: SetData, bundle: dict[s
                                  f"（{h['role_name']}）的{lk.item_name(want)}"})
 
     def first_of_kind(groups: Sequence[str]) -> None:
-        """Make the best feasible side-holder item for each missing group."""
-        for _, g, item, ci, fit, src, copies in _utility_options((g for g in groups if g not in have), carriers, lk, ctx):
+        """Make the best feasible side-holder item for each missing group. A group the main carry's build has is not
+        missing (``main_taken``: a physical main carry's 最后的轻语 is the comp's 护甲击碎, a side holder's would not stack)."""
+        for _, g, item, ci, fit, src, copies in _utility_options(
+                (g for g in groups if g not in have and g not in main_taken and group_ok(g, rules)), carriers, lk, ctx):
             h = holders[ci]
             if g in have or h["room"] <= 0 or h["made"][item] >= copies:
                 continue
@@ -1406,10 +1629,12 @@ def component_plan(hand: dict[str, Any] | None, setdata: SetData, bundle: dict[s
         for iid in wanted:
             item = lk.base_item(iid)
             g = utility_group(item)
+            # the comp's effect rules (an ability: ``have``; another holder's item: the main carry's, ``main_taken``)
+            off = effect_reason(item, h["unit"], rules, lk, None if h["main"] else main_taken) if g else None
             if has[item] > 0:
                 has[item] -= 1
-            elif g and h["main"] and UTILITY_OFF_MAIN:
-                h["skipped"].append({"item": item, "name": lk.item_name(item), "why": "main", "group": g, "have": None})
+            elif off is not None and off["why"] in ("main", "damage", "item"):
+                h["skipped"].append({"item": item, "name": lk.item_name(item), "why": off["why"], "group": g, "have": None, "text": off["text"]})
             elif g and g in have:
                 h["skipped"].append({"item": item, "name": lk.item_name(item), "why": "same_kind", "group": g, "have": have[g]["name"]})
             else:
@@ -1423,7 +1648,7 @@ def component_plan(hand: dict[str, Any] | None, setdata: SetData, bundle: dict[s
             set_wants(h, h["build"])
             serve(h)
     first_of_kind(("sunder", "shred"))
-    fills, shown = _utility_builds(comp, carriers, covered, lk, ctx, build, comp.get("utility_fills", ())) if comp else ([], {})
+    fills, shown = _utility_builds(comp, carriers, covered, lk, ctx, build, comp.get("utility_fills", ()), rules) if comp else ([], {})
     fill = next((f for f in fills if f["group"] == "wound"), None)
     for h in holders:
         uid = h["unit"]
@@ -1441,7 +1666,8 @@ def component_plan(hand: dict[str, Any] | None, setdata: SetData, bundle: dict[s
                 h["skipped"].append({"item": want, "name": lk.item_name(want), "why": "same_kind", "group": g, "have": have[g]["name"]})
         h["still"] = list(h["wants"])
         h["wants"] = [b["item"] for b in build if b["unit"] == h["unit"]] + list(h["wants"])
-    use = _use_up(pool, holders, carriers, lk, ctx, have, free, stuck, take)
+    use = _use_up(pool, holders, carriers, lk, ctx, have, free, stuck, take,
+                  dict(rules, taken={**main_taken, **(rules.get("taken") or {})}) if rules else rules)
     spare = []
     for p in pool:  # 4. what is left: what it could become for the target, and that nobody is planned to use it
         if p["used"] is not None:
@@ -1515,18 +1741,23 @@ def component_plan(hand: dict[str, Any] | None, setdata: SetData, bundle: dict[s
 
 
 def _use_up(pool: list[dict[str, Any]], holders: list[dict[str, Any]], carriers: list[dict[str, Any]], lk: Any, ctx: _Ctx,
-            have: dict[str, dict[str, Any]], free: Any, stuck: Any, take: Any) -> list[dict[str, Any]]:
+            have: dict[str, dict[str, Any]], free: Any, stuck: Any, take: Any, rules: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """``component_plan``'s last making pass: the components no build item takes nor waits for, made into items a
     target holder wears. A pair is worth, in this order: a holder with a free slot that takes the item (its ``fit`` as
     the comp's item term counts it: ``comps._item_options``, a tank item for a tank holder included), else the holder
     MetaTFT says gains most from it (``who_gains``). Only the target's holders (its main carry, side carries and tanks):
     a fielded unit outside them is a filler that will be sold (owner, 2026-11-30: "瑟提是一个挂件要卖掉的"), so nothing
     is made for it, nor with a component stuck on it. A utility item (``UTILITY_GROUPS``) is not made when one of its
-    group is in hand or planned (``have``), nor for the main carry (``UTILITY_OFF_MAIN``). A component on a unit makes
-    its item on that unit. Pairs nobody is measured to want are not made (``spare``)."""
+    group is in hand or planned (``have``), nor for a holder the comp's effect rules leave it out for (``effect_reason``:
+    the main carry, a resistance shred the comp's damage does not meet, an effect another unit's build has). A component
+    on a unit makes its item on that unit. Pairs nobody is measured to want are not made (``spare``)."""
     from . import comps as comps_mod
 
     by_unit = {h["unit"]: (k, h) for k, h in enumerate(holders)}
+    taken = (rules or {}).get("taken") or {}
+
+    def ruled_out(item: str, uid: str) -> bool:
+        return bool(utility_group(item)) and effect_reason(item, uid, rules, lk, taken) is not None
     options_cache: dict[str, list[Any]] = {}
 
     def holder_fit(item: str, unit: str | None, from_bench: bool) -> tuple[float, str, str | None]:
@@ -1543,7 +1774,7 @@ def _use_up(pool: list[dict[str, Any]], holders: list[dict[str, Any]], carriers:
                 continue
             h = k_h[1]
             room = h["room"] - (len(stuck(uid)) if from_bench else 0)
-            if room <= 0 or h["made"][item] >= copies or (utility_group(item) and h["main"] and UTILITY_OFF_MAIN):
+            if room <= 0 or h["made"][item] >= copies or ruled_out(item, uid):
                 continue
             if fit > best[0]:
                 best = (float(fit), src, uid)
@@ -1556,7 +1787,7 @@ def _use_up(pool: list[dict[str, Any]], holders: list[dict[str, Any]], carriers:
             h = (by_unit.get(r["unit"]) or (None, None))[1]
             if h is None or h["room"] - (len(stuck(h["unit"])) if from_bench else 0) <= 0:
                 continue  # not one of the target's holders (a filler), or no slot left on it
-            if utility_group(item) and h["main"] and UTILITY_OFF_MAIN:
+            if ruled_out(item, h["unit"]):
                 continue
             if (unit is None or r["unit"] == unit) and r.get("metatft") and r["value"] > 0:
                 return float(r["value"]), r["unit"], r
@@ -1671,16 +1902,20 @@ def _fill_row(g: str, uid: str, item: str, replaces: str | None, ctx: _Ctx) -> d
 
 
 def _utility_builds(comp: dict[str, Any], carriers: Sequence[dict[str, Any]], covered: set[str], lk: Lookup, ctx: _Ctx,
-                    crafted: Sequence[dict[str, Any]] = (), suggested: Sequence[dict[str, Any]] = ()
-                    ) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
-    """Fill missing effects and order side builds. Only copies of the scoring builds are edited.
+                    crafted: Sequence[dict[str, Any]] = (), suggested: Sequence[dict[str, Any]] = (),
+                    rules: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """Fill missing effects and order side builds. Only copies of the scoring builds are edited. A group whose effect the
+    comp's damage does not meet is no missing effect (``group_ok``: no 护甲击碎 fill for a magic comp).
 
     A hand can restrict the carriers and choose different craftable items. An existing recommendation
     anywhere in the comp still suppresses a fill, even when its holder is currently unavailable.
     """
     listed = {utility_group(i) for c in comp["carriers"] for i in c["build"]}
     units = {u["id"] for u in comp["units"]}
-    sides = [c for c in carriers if not c["main"] and c["id"] in units]
+    # not the comp's main tanks: their builds are by their own statistics (tanks.py, Ray 2026-12-07: 主坦肯定是优先带他胜率
+    # 最高的那几件装备), a fill does not take one of those items' place
+    stat_built = set(comp.get("main_tanks") or [])
+    sides = [c for c in carriers if not c["main"] and c["id"] in units and c["id"] not in stat_built]
     side_ids = {c["id"] for c in sides}
     made = {r["utility"]["group"]: (r["unit"], r["item"]) for r in crafted if r.get("first_of_kind")}
     saved = {f["group"]: f for f in suggested if f["unit"] in side_ids}
@@ -1698,7 +1933,7 @@ def _utility_builds(comp: dict[str, Any], carriers: Sequence[dict[str, Any]], co
 
     fills = []
     for g in UTILITY_GROUPS:
-        if g in covered or not sides:
+        if g in covered or not sides or not group_ok(g, rules):
             continue
         prior = saved.get(g) or {}
         if g in made:
@@ -1745,7 +1980,7 @@ def utility_builds(comp: dict[str, Any], setdata: SetData | Lookup, bundle: dict
     covers = unit_utility(lk.setdata)
     covered = {g for u in comp["units"] for g in covers.get(u["id"], ())}
     ctx = _Ctx(None, lk.setdata, bundle, blitz, comp.get("blitz_id") or comp.get("metatft_id") or comp.get("id"))
-    return _utility_builds(comp, comp["carriers"], covered, lk, ctx)
+    return _utility_builds(comp, comp["carriers"], covered, lk, ctx, rules=comp_rules(comp, lk))
 
 
 def wound_fill(comp: dict[str, Any], setdata: SetData | Lookup, bundle: dict[str, Any] | None = None,

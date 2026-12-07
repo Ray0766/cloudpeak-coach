@@ -824,7 +824,13 @@
     if (!d) { loadDetail(key, '/api/pages/unit?id=' + encodeURIComponent(x.id), redraw); box.appendChild(msg('正在读取…')); return; }
     if (d.loading) { box.appendChild(msg('正在读取…')); return; }
     if (d.error) { box.appendChild(msg(d.error, true, () => { P.detail[key] = null; redraw(); })); return; }
-    const u = P.ui.units;
+    unitTables(x, d, box, P.ui.units, redraw);
+  }
+
+  // a unit's ability, its best radiant item / artifact and its item tables - 装备 (each item), 三神装 (each three-item
+  // build), 信息差 (the builds rated S / A that few play: pages.info_gaps), by kind - with the tables' tabs and filters in
+  // ``u``: the 弈子 page's open row (P.ui.units) and the layer a unit on a card opens (T.unitTables, its own ``u``)
+  function unitTables(x, d, box, u, redraw) {
     // its ability (the set data's text, per-star numbers joined with "/")
     if (x.ability && (x.ability.name || x.ability.desc)) {
       box.appendChild(add(el('div', 'pg-ability'), el('b', '', '技能「' + (x.ability.name || '') + '」'), el('span', 'pg-ability-text', x.ability.desc || '')));
@@ -832,7 +838,9 @@
     // its best radiant item and artifact (the detail's own, else the list row's)
     box.appendChild(specialLine({ radiant: d.radiant !== undefined ? d.radiant : x.radiant, artifact: d.artifact !== undefined ? d.artifact : x.artifact }));
     const tools = el('div', 'pg-detail-tools');
-    tools.appendChild(tabs([['items', '装备'], ['builds', '三神装']], u.tab, (v) => { u.tab = v; u.q = ''; u.tsort = BY_LETTER(); redraw(); }));
+    const tabList = [['items', '装备'], ['builds', '三神装']].concat(d.gaps ? [['gaps', '信息差']] : []);
+    if (!tabList.some(([k]) => k === u.tab)) u.tab = 'items';
+    tools.appendChild(tabs(tabList, u.tab, (v) => { u.tab = v; u.q = ''; u.tsort = BY_LETTER(); redraw(); }));
     const kinds = [['', '全部'], ['completed', '普通装备'], ['artifact', '神器'], ['emblem', '纹章'], ['radiant', '光明']]
       .filter(([k]) => !k || d.items.some((r) => r.item.kind === k));
     tools.appendChild(seg(kinds, u.kind, (v) => { u.kind = v; drawRows(); }));
@@ -850,19 +858,47 @@
         rows = d.items.filter((r) => kindOk(r.item) && matches(u.q, r.item.name));
         cols = [{ key: 'subj', label: '装备', subj: true, cell: (r) => itemCell(r.item) }];
       } else {
-        rows = d.builds.filter((r) => (!u.kind || r.items.some(kindOk)) && matches(u.q, r.items.map((i) => i.name)));
+        rows = (u.tab === 'gaps' ? d.gaps : d.builds).filter((r) => (!u.kind || r.items.some(kindOk)) && matches(u.q, r.items.map((i) => i.name)));
         cols = [{ key: 'subj', label: '三神装', subj: true, cell: (r) => add(el('div', 'pg-cell'), r.items.map((i) => icon('items', i, 28)),
           el('span', 'pg-cell-name pg-dim', r.items.map((i) => i.name).join(' + '))) }];
       }
       cols = cols.concat(statCols(rows, ['letter', 'pick', 'avg', 'diff', 'top4', 'win']));
-      if (!rows.length) { holder.appendChild(msg(u.q || u.kind ? '没有符合筛选的行' : '没有这项数据')); return; }
+      if (!rows.length) { holder.appendChild(msg(u.q || u.kind ? '没有符合筛选的行' : u.tab === 'gaps' ? '没有评级 S / A 而用的人少的三件套' : '没有这项数据')); return; }
       holder.appendChild(table(rows, cols, u.tsort, (sort) => { u.tsort = sort; drawRows(); }));
       holder.appendChild(el('div', 'pg-note', u.tab === 'items'
         ? '名次差和出场率在这个弈子的全部对局里算：带它 vs 不带（不带的对局里也有它没拿装备的，所以前排、挂件的装备常是正数）'
         : '名次差和出场率在它带满三件装备的对局里算：正好这三件 vs 它的其他三件套'));
+      if (u.tab === 'gaps' && d.rules && d.rules.gap) holder.appendChild(el('div', 'pg-note', d.rules.gap));
     }
     drawRows();
   }
+
+  // a unit on a card (一图流, the card over the home page: home.js openUnit) opens its tables in a box of its own: its
+  // head (name, cost / role / traits, its own average place and pick, which the 名次差 is against), then unitTables
+  // with ``ui`` (its tabs and filters: kept by the caller across redraws, returned). One drawing with the 弈子 page.
+  T.unitTables = (id, box, ui) => {
+    const u = ui || { tab: 'items', kind: '', q: '', tsort: BY_LETTER() };
+    const key = 'unit:' + id;
+    const redraw = () => { if (box.isConnected) T.unitTables(id, box, u); };
+    clear(box);
+    const d = P.detail[key];
+    if (!d) { loadDetail(key, '/api/pages/unit?id=' + encodeURIComponent(id), redraw); box.appendChild(msg('正在读取…')); return u; }
+    if (d.loading) { box.appendChild(msg('正在读取…')); return u; }
+    if (d.error) { box.appendChild(msg(d.error, true, () => { P.detail[key] = null; redraw(); })); return u; }
+    if (!d.name) {  // a detail the 弈子 page fetched from an older server (no row): fetched again
+      P.detail[key] = null;
+      loadDetail(key, '/api/pages/unit?id=' + encodeURIComponent(id), redraw);
+      box.appendChild(msg('正在读取…'));
+      return u;
+    }
+    const about = (isNum(d.cost) ? d.cost + ' 费 · ' : '') + (d.role ? d.role + ' · ' : '') + (d.traits || []).join(' · ');
+    const nums = [['平均排名', fix2(d.avg)], ['登场率', pct(d.pick)], ['前四率', pct(d.top4)], ['登顶率', pct(d.win)]]
+      .map(([k, v]) => add(el('span', 'pg-uhead-num'), el('span', 'pg-dim', k), el('b', '', v)));
+    box.appendChild(add(el('div', 'pg-uhead'), face(d, 44), add(el('div', 'pg-uname'), el('b', '', d.name), el('span', '', about)),
+      add(el('div', 'pg-uhead-nums'), nums)));
+    unitTables(d, d, box, u, redraw);
+    return u;
+  };
 
   // ------------------------------------------------------------ 装备评级 / 强化评级: tier rows
 

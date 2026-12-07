@@ -1,7 +1,7 @@
 """Fit check of the panel's pages at the browser sizes it is opened in: the full view in every phase
 (tests/ui/fit_states.py; out of a game it is the home page 开局准备), the 阵容表's layer over a game page and a page of the
 nav opened during a game (回到对局 on its bar), the home page's lists (阵容表 #comps, #cards, #augments, #items) and its card
-over the page, the content pages (#/comps with a comp opened on each of its tabs, #/units with a unit opened, #/items,
+over the page, a unit of 一图流 (#cards) clicked (its item tables over the page, on each tab), the content pages (#/comps with a comp opened on each of its tabs, #/units with a unit opened, #/items,
 #/augments), the strip page and /review, each loaded in
 headless Edge (tests/ui/fit_measure.js) from the panel's own app on 127.0.0.1:8852 (the demo's app on the real
 local data; never 8766 / 8770).
@@ -63,12 +63,20 @@ STRIP_STATES += ("armory_unread",)
 HOME_RUNS = ({"page": "/#comps", "state": "nogame", "name": "home-comps"}, {"page": "/#cards", "state": "nogame", "name": "home-cards"},
              {"page": "/#augments", "state": "nogame", "name": "home-augments"}, {"page": "/#items", "state": "nogame", "name": "home-items"},
              {"page": "/", "state": "nogame_pins", "name": "home-card", "act": "card"},
-             {"page": "/#comps", "state": "nogame_pins", "name": "home-rank", "act": "rank"})
+             {"page": "/#comps", "state": "nogame_pins", "name": "home-rank", "act": "rank"},
+             # a unit on 一图流's first card with a board dragged with the mouse onto an empty hex (act "drag-unit"; the
+             # run's own layouts file: the boards of the runs after it show the move, 我的站位)
+             {"page": "/#cards", "state": "nogame", "name": "home-drag", "act": "drag-unit"},
+             # a unit on 一图流's cards clicked: its item tables over the page, on each tab (acts "unit-*")
+             {"page": "/#cards", "state": "nogame", "name": "home-unit-items", "act": "unit-items"},
+             {"page": "/#cards", "state": "nogame", "name": "home-unit-builds", "act": "unit-builds"},
+             {"page": "/#cards", "state": "nogame", "name": "home-unit-gaps", "act": "unit-gaps"})
 # a game page (page "full"): the 阵容表 over it (act "table": every comp, by how well it fits the game), and pages of the
 # nav opened during it, in place of the game view (a list of the home page; a content page), 回到对局 on their bars
 GAME_RUNS = ({"page": "/", "state": "picked", "name": "game-table", "act": "table"},
              {"page": "/", "state": "picked", "name": "game-table-pick", "act": "table-pick"},
              {"page": "/#cards", "state": "planning_blitz", "name": "game-cards"},
+             {"page": "/#cards", "state": "planning_blitz", "name": "game-unit", "act": "unit-items"},
              {"page": "/#/units", "state": "planning_blitz", "name": "game-units"})
 # the content pages (pages.js): each list, a comp opened on each tab and a unit opened (acts "comp-*", "unit-open")
 PAGE_RUNS = ({"page": "/#/comps", "state": "nogame", "name": "pages-comps"},
@@ -128,6 +136,11 @@ def serve(states: dict[str, dict[str, Any]], port: int = PORT, web: str | None =
         server_mod.WEB_DIR = Path(web)
     import cloudpeak.server as server_mod
 
+    import cloudpeak.layouts as layouts_mod
+
+    # the boards the player moved (layouts.py): the run's own file in its scratch folder, never the data folder's (a
+    # run that drags a unit saves there; the folder goes when the run ends)
+    layouts_mod.default_path = lambda: Path(scratch) / layouts_mod.FILE_NAME
     real_store = server_mod.ThemeStore
     if theme:  # the app's theme store, in memory with the switch set (cli._build_app takes server.ThemeStore when called)
         store = real_store(None)

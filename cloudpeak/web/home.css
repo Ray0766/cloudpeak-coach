@@ -255,6 +255,13 @@ body.mode-nogame #app { height: auto; min-height: 100vh; padding: 0; display: bl
 .h-modal-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .h-modal-hint { font-size: 13px; color: var(--h-muted); }
 .h-modal .h-msg { background: var(--h-panel); border-radius: 14px; padding: 30px; }
+/* a unit's item tables over the page (home.js openUnit, pages.js T.unitTables): above the card when that is open too;
+   the table scrolls sideways in its own box (pages.css .pg-tholder), never the layer */
+.h-unit-layer { z-index: 61; }
+.h-unit-box { max-width: 1100px; margin: 0 auto; background: var(--h-panel); border: 1px solid var(--h-line); border-radius: 14px; padding: 14px 16px 18px; min-width: 0; }
+.h-unit-title { font-size: 16px; font-weight: 700; }
+.unit-link { cursor: pointer; }
+.unit-link:focus-visible { outline: 2px solid var(--h-gold, #d6a53a); outline-offset: 2px; }
 
 /* the comp card (card.js) on this page: its own height, nothing clipped (it sizes its board by its own width); the
    big card at most about the reference's width and centred (its hexes about the comps table's tiles), never the page's */

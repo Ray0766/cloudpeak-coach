@@ -114,9 +114,10 @@ def test_every_game_page_is_one_screen_with_the_first_alternative_whole_and_the_
     # each state's page, and 搜阵容 open over a game page (fit_check.GAME_RUNS)
     runs = len(states) + len([r for r in fit_check.GAME_RUNS if r["state"] in states])
     assert len(results) == 2 * runs == 2 * (len(fit_states.NAMES) - 3 + len(fit_check.GAME_RUNS))
-    # the nav's pages opened during a game (a list, a content page) scroll as pages do; every other run is the game view
-    pages = [r for r in results if r.get("name") in ("game-cards", "game-units")]
-    assert len(pages) == 4 and all("mode-nogame" in r["report"]["mode"] or "pg-on" in str(r["report"].get("mode")) or r["report"]["altFirst"] is None for r in pages)
+    # the nav's pages opened during a game (a list, a content page; 一图流 with a unit's item tables over it) scroll as
+    # pages do; every other run is the game view
+    pages = [r for r in results if r.get("name") in ("game-cards", "game-units", "game-unit")]
+    assert len(pages) == 6 and all("mode-nogame" in r["report"]["mode"] or "pg-on" in str(r["report"].get("mode")) or r["report"]["altFirst"] is None for r in pages)
     results = [r for r in results if r not in pages]
     assert all(r["report"]["altFirst"] is not None for r in results)
     assert all(any(m in r["report"]["mode"] for m in ("mode-game", "mode-offer")) for r in results)

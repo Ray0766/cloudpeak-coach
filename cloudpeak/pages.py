@@ -82,6 +82,14 @@ AUG_CAPTIONS = {  # the augment tiers' one-line captions (wording decorative)
 }
 RULE_LETTER = "评级按名次差：≤ −0.6 为 S，≤ −0.3 为 A，≤ −0.1 为 B，其余 C（带它或不带它的局数少时先向 0 收缩）"
 RULE_DIFF = "名次差 = 带上它的平均排名 − 不带它的平均排名，负数表示带上更好"
+# 信息差 (a unit's item tables' third tab; the lead session left its rule to the data, 2026-12-07): the three-item
+# builds rated S or A (shrunk 名次差 at most -0.3 against the unit's other three-item builds) whose pick is under the
+# median pick of the unit's listed builds - good, and used less than half of its builds are. (A fixed share was tried
+# first: under BUILD_SHARE, 3 %, took nearly every S / A build - a median of 25 a unit, up to 92 - as most builds are
+# well under it; the median takes 8 a unit, 91 of the live server's 94 units with at least one, 2026-12-07.)
+GAP_LETTERS = ("S", "A")
+RULE_GAP = ("信息差：三件套里评级 S / A（名次差先按局数向 0 收缩后 ≤ −0.3，和它的其他三件套比），但登场率低于它全部三件套"
+            "登场率的中位数的——效果好、比它一半的三件套用得还少（局数少的已先收缩，不是偶然几局）")
 _CJK = re.compile(r"[一-鿿]")
 
 
@@ -138,22 +146,53 @@ def row_stats(n: float, avg: float, n_all: float, avg_all: float, *, pick: float
 SPECIAL_KINDS = ("radiant", "artifact")  # 光明装备, 神器 (奥恩神器): a unit's best of each is named apart from its build
 
 
-def _best_of_kind(rows: Iterable[tuple[str, float, float, float, float]], kind: str, lk: Lookup) -> dict[str, Any] | None:
-    """Of ``rows`` (item id, boards with it, their average place, the unit's boards, the unit's average), the item of
-    ``kind`` the unit does best with: the most negative shrunk 名次差 (the tables' own rule, ``row_stats``; both sides at
-    least ``MIN_BOARDS``), only when it is negative (better with it than without); None otherwise. ``{item, diff,
-    letter, games}``."""
-    best: tuple[float, dict[str, Any]] | None = None
-    for iid, n, avg, n_all, avg_all in rows:
+# A radiant item's own boards on a unit for it to be named (the unit's best 光明装, a comp's 光明装 picks, the strip's
+# radiant choice: items._Ctx.radiant). From MetaTFT's ranked table of 2026-12-07 (set 19): 346 unit x radiant rows, 274
+# to 39210 boards, median 2791, 339 of them 500 or more. An average placement's standard error is about 2.3 / sqrt(n):
+# 0.10 at 500, a third of the A letter's 0.3, so a row this size is not lettered on noise; the 7 rows under it go.
+RADIANT_MIN_GAMES = 500
+RADIANT_UNITS = 2  # a comp's 光明装 picks: the units that gain most (Ray 2026-12-07: 谁带光明装胜率最高)
+RADIANT_ITEMS = 2  # and each one's best radiant items
+RULE_RADIANT = (f"光明装推荐：这套阵容里每个弈子带各件光明装的名次差（带它的局 − 这个弈子不带它的局，和弈子装备表同一口径，"
+                f"局数少的先向 0 收缩），只看光明装自己的数据（不拿普通版代替）、自身至少 {RADIANT_MIN_GAMES} 局、名次差为负的；"
+                f"按名次差排序，取收益最大的 {RADIANT_UNITS} 个弈子、各自最好的 {RADIANT_ITEMS} 件；登顶率、前四率一并列出")
+
+
+def _kind_rows(rows: Iterable[tuple[Any, ...]], kind: str, lk: Lookup, better_only: bool = True) -> list[dict[str, Any]]:
+    """Of ``rows`` (item id, boards with it, their average place, the unit's boards, the unit's average[, top-4 rate,
+    win rate]), the items of ``kind`` the unit does better with than without, best first: shrunk 名次差 (the tables' own
+    rule, ``row_stats``; both sides at least ``MIN_BOARDS``) negative (``better_only`` False: any); a radiant item with
+    at least ``RADIANT_MIN_GAMES`` boards of its own. ``{item, diff, letter, games, avg, top4, win, _key}``."""
+    out = []
+    for iid, n, avg, n_all, avg_all, *rates in rows:
         it = lk.items.get(iid)
-        if it is None or it.kind != kind or iid in NOT_RECOMMENDED:
+        if it is None or it.kind != kind or iid in NOT_RECOMMENDED or (kind == "radiant" and n < RADIANT_MIN_GAMES):
             continue
-        st = row_stats(n, avg, n_all, avg_all, pick=None)
-        if st["_key"] is None or st["_key"] >= 0:
+        top4, win = (list(rates) + [None, None])[:2]
+        st = row_stats(n, avg, n_all, avg_all, pick=None, top4=top4, win=win)
+        if st["_key"] is None or (better_only and st["_key"] >= 0):
             continue
-        if best is None or st["_key"] < best[0]:
-            best = (st["_key"], {"item": _item(lk, iid), "diff": st["diff"], "letter": st["letter"], "games": int(n)})
-    return best[1] if best else None
+        out.append({"item": _item(lk, iid), "diff": st["diff"], "letter": st["letter"], "games": int(n), "avg": st["avg"],
+                    "top4": st["top4"], "win": st["win"], "_key": st["_key"]})
+    out.sort(key=lambda r: r["_key"])  # stable: equal keys keep the table's order
+    return out
+
+
+def _best_of_kind(rows: Iterable[tuple[Any, ...]], kind: str, lk: Lookup) -> dict[str, Any] | None:
+    """The item of ``kind`` the unit does best with (``_kind_rows``' first), or None: ``{item, diff, letter, games}``."""
+    best = _kind_rows(rows, kind, lk)
+    return {k: best[0][k] for k in ("item", "diff", "letter", "games")} if best else None
+
+
+def _unit_rows(uid: str, unit_items: dict[str, Any] | None) -> list[tuple[Any, ...]]:
+    """The bundle table's rows of one unit in ``_kind_rows``' shape (none without the unit's baseline)."""
+    base = ((unit_items or {}).get("units") or {}).get(uid) or {}
+    rows = ((unit_items or {}).get("unit_items") or {}).get(uid) or {}
+    G, A = base.get("games"), base.get("avg_place")
+    if not (_num(G) and _num(A)):
+        return []
+    return [(iid, s["games"], s["avg_place"], G, A, s.get("top4"), s.get("win")) for iid, s in rows.items()
+            if isinstance(s, dict) and _num(s.get("games")) and _num(s.get("avg_place"))]
 
 
 def special_items(uid: str, unit_items: dict[str, Any] | None, setdata: SetData | Lookup) -> dict[str, Any]:
@@ -161,14 +200,46 @@ def special_items(uid: str, unit_items: dict[str, Any] | None, setdata: SetData 
     (``extstats.unit_item_table``: every board of the unit, with the item or not): ``{radiant, artifact}``, each
     ``_best_of_kind`` or None (no data, or none better than going without)."""
     lk = setdata if isinstance(setdata, Lookup) else Lookup(setdata)
-    base = ((unit_items or {}).get("units") or {}).get(uid) or {}
-    rows = ((unit_items or {}).get("unit_items") or {}).get(uid) or {}
-    G, A = base.get("games"), base.get("avg_place")
-    if not (_num(G) and _num(A)):
-        return {k: None for k in SPECIAL_KINDS}
-    table = [(iid, s["games"], s["avg_place"], G, A) for iid, s in rows.items()
-             if isinstance(s, dict) and _num(s.get("games")) and _num(s.get("avg_place"))]
+    table = _unit_rows(uid, unit_items)
     return {k: _best_of_kind(table, k, lk) for k in SPECIAL_KINDS}
+
+
+def radiant_rows(uid: str, unit_items: dict[str, Any] | None, setdata: SetData | Lookup) -> list[dict[str, Any]]:
+    """A unit's radiant items better with them than without, best first (``_kind_rows``; their own rows only: an
+    ordinary item never stands in for its radiant version here)."""
+    lk = setdata if isinstance(setdata, Lookup) else Lookup(setdata)
+    return _kind_rows(_unit_rows(uid, unit_items), "radiant", lk)
+
+
+def radiant_row(uid: str, iid: str, unit_items: dict[str, Any] | None, setdata: SetData | Lookup) -> dict[str, Any] | None:
+    """One radiant item on one unit by the picks' rule, better with it or not (the strip's radiant choice,
+    items._Ctx.radiant, scores with it); None without its own row of ``RADIANT_MIN_GAMES`` boards or a 名次差."""
+    lk = setdata if isinstance(setdata, Lookup) else Lookup(setdata)
+    rows = [r for r in _unit_rows(uid, unit_items) if r[0] == iid]
+    got = _kind_rows(rows, "radiant", lk, better_only=False)
+    return got[0] if got else None
+
+
+def radiant_picks(unit_ids: Iterable[str], unit_items: dict[str, Any] | None, setdata: SetData | Lookup) -> dict[str, Any] | None:
+    """A comp's 光明装 picks (Ray 2026-12-07: 我还要一个阵容里谁带光明装胜率最高的推荐; ``RULE_RADIANT``): of the comp's units,
+    the ``RADIANT_UNITS`` whose best radiant item (``radiant_rows``) gains most, each with its best ``RADIANT_ITEMS``:
+    ``{units: [{id, name, cost, items: [{item, diff, letter, games, avg, top4, win}]}], min_games, rule}``; None when
+    no unit of it has one (no table, or none better than going without)."""
+    lk = setdata if isinstance(setdata, Lookup) else Lookup(setdata)
+    per: list[tuple[float, str, list[dict[str, Any]]]] = []
+    for uid in dict.fromkeys(u for u in unit_ids if isinstance(u, str)):
+        rows = radiant_rows(uid, unit_items, lk)
+        if rows:
+            per.append((rows[0]["_key"], uid, rows))
+    if not per:
+        return None
+    per.sort(key=lambda x: x[0])
+    units = []
+    for _, uid, rows in per[:RADIANT_UNITS]:
+        ch = lk.champs.get(uid)
+        units.append({"id": uid, "name": ch.name("zh_cn") if ch else uid, "cost": ch.cost if ch else None,
+                      "items": [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows[:RADIANT_ITEMS]]})
+    return {"units": units, "min_games": RADIANT_MIN_GAMES, "rule": RULE_RADIANT}
 
 
 def _sorted(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -508,6 +579,17 @@ def _best_build(builds: list[dict[str, Any]], lk: Lookup) -> dict[str, Any] | No
     return {"items": best["items"], "diff": best["diff"], "letter": best["letter"], "common": common} if best else None
 
 
+def info_gaps(builds: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """信息差 (``RULE_GAP``): of a unit's build rows (best first), those rated ``GAP_LETTERS`` whose pick is under the
+    median pick of all of them, in the same order."""
+    rows = list(builds)
+    picks = [b["pick"] for b in rows if _num(b.get("pick"))]
+    if not picks:
+        return []
+    mid = statistics.median(picks)
+    return [b for b in rows if b.get("letter") in GAP_LETTERS and _num(b.get("pick")) and b["pick"] < mid]
+
+
 def unit_tables(docs: dict[str, Any], setdata: SetData) -> dict[str, dict[str, Any]]:
     """{unit id: {unit row, "items": rows, "builds": rows}} for every shop unit the units document has.
 
@@ -711,7 +793,13 @@ class PagesData:
     def unit(self, uid: str) -> dict[str, Any] | None:
         _, tables = self._tables()
         t = tables.get(uid)
-        return {"id": uid, "items": public(t["items"]), "builds": public(t["builds"])} if t else None
+        if not t:
+            return None
+        # the unit's own row too (its name, average place, pick, best radiant / artifact): a card on 一图流 opens these
+        # tables on their own, without the 弈子 list
+        row = {k: v for k, v in t.items() if k not in ("items", "builds") and not k.startswith("_")}
+        return {**row, "id": uid, "items": public(t["items"]), "builds": public(t["builds"]), "gaps": public(info_gaps(t["builds"])),
+                "rules": {"diff": RULE_DIFF, "letter": RULE_LETTER, "gap": RULE_GAP}}
 
     def items(self) -> dict[str, Any]:
         docs, tables = self._tables()

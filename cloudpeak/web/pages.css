@@ -5,7 +5,8 @@
    Palette and type sizes as the home page (home.css); tier colours S pink-red, A orange, B / C yellows, D green.
    Nothing on a page is under 12px; tables scroll inside their own box, never the page sideways. */
 
-#pages, #pnav {
+/* .pg-pop: a unit's item tables in a layer of the home page (一图流's cards: pages.js T.unitTables, home.js openUnit) */
+#pages, #pnav, .pg-pop {
   --p-text: var(--app-text);
   --p-muted: var(--app-muted);
   --p-gold: var(--app-gold);
@@ -36,8 +37,8 @@ html.pg-on body.full {
   background: var(--app-page-bg); background-attachment: fixed;
 }
 #pages [hidden], #pnav [hidden] { display: none !important; }
-:where(#pages, #pnav) :where(button, input, select) { font: inherit; color: inherit; }  /* no weight: a class's colour wins */
-#pages *, #pnav * { box-sizing: border-box; }
+:where(#pages, #pnav, .pg-pop) :where(button, input, select) { font: inherit; color: inherit; }  /* no weight: a class's colour wins */
+#pages *, #pnav *, .pg-pop * { box-sizing: border-box; }
 .pg-wrap { width: min(100% - 2 * var(--p-gutter), var(--p-max)); margin: 0 auto; min-width: 0; }
 
 /* ---------- the bar over a page (#pnav, filled by nav.js): the brand, 回到对局 during a game, the panel's nav; a bar too
@@ -242,6 +243,12 @@ html.pg-on #pnav { display: block; position: sticky; top: 0; z-index: 50; }
 .pg-uname b, .pg-uname span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pg-uname b { font-size: 14px; font-weight: 600; }
 .pg-uname span { font-size: 12px; color: var(--p-muted); }
+/* the layer's head (T.unitTables): the unit, then its own numbers the 名次差 is against (they wrap under it when narrow) */
+.pg-uhead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 12px; min-width: 0; }
+.pg-uhead .pg-uname b { font-size: 18px; }
+.pg-uhead .pg-uname b, .pg-uhead .pg-uname span { white-space: normal; overflow: visible; }
+.pg-uhead-nums { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-left: auto; font-size: 14px; }
+.pg-uhead-num { display: inline-flex; gap: 6px; align-items: baseline; white-space: nowrap; }
 .pg-common { font-size: 12px; color: var(--p-muted); border: 0.57px dashed var(--p-line); border-radius: 4px; padding: 0 4px; margin: 0 1px; white-space: nowrap; }
 .pg-ico.common { opacity: 0.8; border-style: dashed; }
 .pg-udetail { padding: 12px 14px 16px; border-bottom: 0.57px solid var(--p-line); background: light-dark(rgba(255, 255, 255, 0.55), rgba(5, 6, 9, 0.3)); min-width: 0; }

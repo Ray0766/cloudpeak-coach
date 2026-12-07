@@ -181,6 +181,27 @@ function hexLabel(name) {
   return part && part.length < s.length && part.length >= 2 ? part : s;
 }
 
+// a unit on a card the page lets open (ctx.onUnit: 一图流 and the card over the home page open its item tables, Ray
+// 2026-12-07: 一图流的时候我要点开每个弈子都能直接显示他的装备胜率): a button (Enter / Space too), the click kept from
+// the card under it
+function unitLink(node, u, onUnit) {
+  if (!node || !u || !u.id || typeof onUnit !== 'function') return node;
+  const name = u.name || uname(u.id);
+  const open = (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); onUnit({ id: u.id, name, cost: u.cost || T.costs[u.id] }); };
+  node.classList.add('unit-link');
+  node.tabIndex = 0;
+  node.setAttribute('role', 'button');
+  node.setAttribute('aria-label', name + '：看装备胜率');
+  node.addEventListener('click', open);
+  node.addEventListener('keydown', (ev) => {
+    if (ev.target !== node || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+    ev.preventDefault();
+    open(ev);
+  });
+  node.title = (node.title ? node.title + '\n' : '') + '点开看 ' + name + ' 的装备胜率';
+  return node;
+}
+
 function hexCell(u, ov, opts) {
   const cell = el('div', 'hex-cell' + (u ? '' : ' hex-void'));
   const hex = el('div', 'hex' + (u ? ' filled ' + costClass(u.cost || T.costs[u.id]) : ''));
@@ -226,7 +247,11 @@ function hexCell(u, ov, opts) {
     cell.classList.add('added');
     cell.appendChild(el('span', 'hex-add', '补'));
   }
-  cell.title = (u.add ? '升级补：' : '') + (u.name || uname(u.id)) + (t > 1 ? ' ' + t + '★' : '') + (u.carry ? '（主C）' : '') +
+  if (u.fresh) {  // my board (layouts.py): a unit the comp gained since I moved its units, on its recommended hex
+    cell.classList.add('fresh');
+    cell.appendChild(el('span', 'hex-new', '新'));
+  }
+  cell.title = (u.add ? '升级补：' : '') + (u.fresh ? '阵容更新后新进来的，放在推荐位置：' : '') + (u.name || uname(u.id)) + (t > 1 ? ' ' + t + '★' : '') + (u.carry ? '（主C）' : '') +
     ((u.items || []).length ? '：' + u.items.map((i) => i.name + fillTip(i)).join(' / ') : '') + (h && h.text ? ' · ' + h.text : '') +
     (emb ? ' · ' + emb.map(emblemTip).join('；') : '') + unitAbout(u);
   return cell;
@@ -316,6 +341,126 @@ function foldUnplaced(wrap) {
   });
 }
 
+// my board (Ray 2026-12-07: 一图流上的弈子我要可以自己挪动位置; cloudpeak/layouts.py): on a card whose page saves boards
+// (ctx.onLayout) a unit is dragged with the mouse onto another hex of the final board - an empty one: it moves there; a
+// unit's: the two swap; nothing goes on or off the board. ctx.onLayout(card, spots) gets every placed unit's [row, col]
+// after it (the page saves them: /api/layout). A press that moves less than DRAG_PX is a click (the unit's item tables).
+const DRAG_PX = 6;
+
+// every placed unit's [row, col] with one unit moved to ``to`` (the unit there, if any, to its hex)
+function movedSpots(card, id, to) {
+  const spots = {};
+  let from = null;
+  (((card.board || {}).cells) || []).forEach((row, r) => (row || []).forEach((x, c) => {
+    if (!x) return;
+    spots[x] = [r, c];
+    if (x === id) from = [r, c];
+  }));
+  if (!from || (from[0] === to[0] && from[1] === to[1])) return null;
+  const other = ((((card.board || {}).cells) || [])[to[0]] || [])[to[1]];
+  spots[id] = [to[0], to[1]];
+  if (other && other !== id) spots[other] = from;
+  return spots;
+}
+
+// the card with those spots, before the program has answered (layouts.apply's fields: mine, no new units)
+function cardWithSpots(card, spots) {
+  const b = card.board || {};
+  const rows = b.rows || 4;
+  const cols = b.cols || 7;
+  const cells = [];
+  for (let r = 0; r < rows; r += 1) cells.push(new Array(cols).fill(null));
+  Object.keys(spots).forEach((id) => { cells[spots[id][0]][spots[id][1]] = id; });
+  const units = (card.units || []).map((u) => (spots[u.id] && isNum(u.row)
+    ? Object.assign({}, u, { row: spots[u.id][0], col: spots[u.id][1], pos: spots[u.id][0] * cols + spots[u.id][1] }) : u));
+  return Object.assign({}, card, { units, board: Object.assign({}, b, { cells, mine: true, new: [] }) });
+}
+
+function dragBoard(box, card, ctx) {
+  if (!box.addEventListener) return;
+  box.classList.add('can-drag');
+  box.querySelectorAll('img').forEach((i) => { i.draggable = false; });
+  // the hex a point is on: the nearest hex's centre, within its width (the rows overlap, a hex is not its box); not the
+  // one picked up (it follows the pointer, its centre is always nearest)
+  const hexAt = (x, y, held) => {
+    let best = null;
+    let bd = Infinity;
+    box.querySelectorAll('.hex-cell').forEach((c) => {
+      if (c === held) return;
+      const r = c.getBoundingClientRect();
+      const d = Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2));
+      if (d < bd) { bd = d; best = c; }
+    });
+    return best && bd <= best.getBoundingClientRect().width * 0.6 ? best : null;
+  };
+  box.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0 || ev.isPrimary === false) return;
+    const from = ev.target && ev.target.closest ? ev.target.closest('.hex-cell[data-id]') : null;
+    if (!from || !box.contains(from)) return;
+    ev.preventDefault();  // no text selection, no picture dragged off
+    const doc = box.ownerDocument || document;
+    const x0 = ev.clientX;
+    const y0 = ev.clientY;
+    let dragging = false;
+    let on = null;
+    const move = (e) => {
+      if (e.pointerId !== ev.pointerId) return;
+      const dx = e.clientX - x0;
+      const dy = e.clientY - y0;
+      if (!dragging && Math.hypot(dx, dy) < DRAG_PX) return;
+      dragging = true;
+      from.classList.add('dragging');
+      box.classList.add('dragging-on');
+      from.style.transform = 'translate(' + dx + 'px, ' + dy + 'px)';
+      const next = hexAt(e.clientX, e.clientY, from);
+      if (next !== on) {
+        if (on) on.classList.remove('drop-on');
+        on = next;
+        if (on) on.classList.add('drop-on');
+      }
+    };
+    const end = (e) => {
+      if (e.pointerId !== ev.pointerId) return;
+      doc.removeEventListener('pointermove', move);
+      doc.removeEventListener('pointerup', end);
+      doc.removeEventListener('pointercancel', end);
+      from.classList.remove('dragging');
+      box.classList.remove('dragging-on');
+      from.style.transform = '';
+      if (on) on.classList.remove('drop-on');
+      if (!dragging) return;
+      // the click the release makes is not a click on the unit (its item tables)
+      const swallow = (c) => { c.stopPropagation(); c.preventDefault(); };
+      box.addEventListener('click', swallow, true);
+      setTimeout(() => box.removeEventListener('click', swallow, true), 0);
+      if (e.type !== 'pointerup' || !on) return;
+      const spots = movedSpots(card, from.dataset.id, [Number(on.dataset.r), Number(on.dataset.c)]);
+      if (spots) ctx.onLayout(card, spots);
+    };
+    doc.addEventListener('pointermove', move);
+    doc.addEventListener('pointerup', end);
+    doc.addEventListener('pointercancel', end);
+  });
+}
+
+// under my board: 我的站位, the units the comp gained since (on their recommended hexes), 恢复推荐站位 (ctx.onLayoutReset)
+function mineLine(card, ctx, fresh) {
+  const line = el('div', 'board-mine');
+  const tag = el('span', 'mine-tag', '我的站位');
+  tag.title = '你拖动调整过的站位（每套阵容单独存）；推荐站位还在，点「恢复推荐站位」换回';
+  line.appendChild(tag);
+  if (fresh.size) {
+    const names = (card.units || []).filter((u) => fresh.has(u.id)).map((u) => u.name || uname(u.id));
+    line.appendChild(el('span', 'mine-new', '新进阵容：' + names.join('、') + '（放在推荐位置）'));
+  }
+  if (ctx && typeof ctx.onLayoutReset === 'function') line.appendChild(btn('恢复推荐站位', 'mine-reset', () => ctx.onLayoutReset(card), '换回数据给的推荐站位（你的站位会删掉）'));
+  return line;
+}
+
+// a board saved here reaches the other pages' cards (home.js saves it; app.js keeps cards it fetched)
+T.layoutHooks = T.layoutHooks || [];
+function layoutSaved(card) { T.layoutHooks.forEach((f) => { try { f(card); } catch (e) { console.error(e); } }); }
+
 // the source lists without a position (higher-level Blitz lineups) follow in a row of their own
 function boardBlock(card, ctx, opts) {
   const o = opts || {};
@@ -327,15 +472,30 @@ function boardBlock(card, ctx, opts) {
   const placed = placedIds(card);
   if (Array.isArray(cells) && placed.size) {
     const shifted = new Set((card.board || {}).shifted_rows || []);
+    const mine = !!(o.own && (card.board || {}).mine);
+    const fresh = new Set(mine ? (card.board || {}).new || [] : []);
     const box = el('div', 'hex-board');
     if (!o.noLabels) box.appendChild(el('div', 'hex-label', '前排'));
     cells.forEach((row, r) => {
       const ln = el('div', 'hex-row' + (shifted.has(r) ? ' shifted' : ''));
-      (row || []).forEach((id) => ln.appendChild(hexCell(id ? (byId[id] || { id, name: uname(id) }) : null, ov, o)));
+      (row || []).forEach((id, c) => {
+        let u = id ? (byId[id] || { id, name: uname(id) }) : null;
+        if (u && fresh.has(u.id)) u = Object.assign({}, u, { fresh: true });
+        const cell = u && ctx && ctx.onUnit ? unitLink(hexCell(u, ov, o), u, ctx.onUnit) : hexCell(u, ov, o);
+        cell.dataset.r = String(r);
+        cell.dataset.c = String(c);
+        if (u) cell.dataset.id = u.id;
+        ln.appendChild(cell);
+      });
       box.appendChild(ln);
     });
     if (!o.noLabels) box.appendChild(el('div', 'hex-label', '后排'));
     wrap.appendChild(box);
+    const canMove = !!(o.own && ctx && typeof ctx.onLayout === 'function');
+    if (canMove) dragBoard(box, card, ctx);
+    if (mine && !o.noLabels) wrap.appendChild(mineLine(card, ctx, fresh));
+    else if (canMove && !o.noLabels) wrap.appendChild(el('div', 'board-mine hint', '按住弈子拖到别的格子可调整站位'));
+    if (o.own && (card.board || {}).layout_error) wrap.appendChild(el('div', 'board-mine error block-error', card.board.layout_error));
   }
   const rest = (card.units || []).filter((u) => !placed.has(u.id));
   if (rest.length) {
@@ -351,6 +511,7 @@ function boardBlock(card, ctx, opts) {
         add(c, add(el('span', 'up-stars'), el('span', 'on', '★'.repeat(have)), el('span', 'off', '★'.repeat(Math.max(t - have, 0)))));
       }
       if (h && h.text && !o.noTags) c.appendChild(el('span', 'up-tag tag-' + h.tag, h.text));
+      if (ctx && ctx.onUnit) unitLink(c, u, ctx.onUnit);
       row.appendChild(c);
     });
     if (placed.size) {  // folded (the offer page's card in a short window, foldUnplaced): one short line, the names on hover
@@ -428,7 +589,7 @@ function boardCol(card, ctx) {
     const up = pick ? null : ups.find((x) => x.level === latePick[key]) || null;
     clear(host);
     const shown = pick ? lineupCard(card, pick) : up ? upCard(card, up) : card;
-    host.appendChild(boardBlock(shown, ctx, Object.assign(boardOpts(ctx), { emblems })));
+    host.appendChild(boardBlock(shown, ctx, Object.assign(boardOpts(ctx), { emblems, own: shown === card })));
     col.classList.toggle('early', !!pick);
     col.classList.toggle('level-up', !!up);
     // an emblem whose holder this board does not show (an early lineup): its badge goes on the holder in the carries
@@ -521,18 +682,44 @@ function traitsCol(card, cap) {
   return box;
 }
 
-// the main carry's best radiant item (compcard: carries[0].specials.radiant, pages.special_items over all its MetaTFT
-// boards; null when none places better than going without): one row under its build, 光装 + the icon + the name
-function specialRow(c) {
-  const r = (c.specials || {}).radiant;
-  if (!r || !r.item || !r.item.id) return null;
-  const better = isNum(r.diff) ? Math.abs(r.diff).toFixed(2) : '?';
-  const tip = r.item.name + '：这个英雄带它时平均名次好 ' + better + ' 名' + (isNum(r.games) ? '（' + r.games + ' 局）' : '');
-  const icon = hasIcon('items', r.item.id) ? ico('items', r.item.id, r.item.name, { cls: 'cc-item cc-special-ico', title: tip }) : null;  // the name says it alone
-  const shortName = String(r.item.name || '').replace(/^光明版/, '');
-  const row = add(el('div', 'cc-special'), el('span', 'cc-special-lab', '光装'), icon, el('span', 'cc-special-name', shortName));
-  row.title = tip;
-  return row;
+// 光装推荐 (Ray 2026-12-07: 我还要一个阵容里谁带光明装胜率最高的推荐; compcard: card.radiant, pages.radiant_picks): the
+// comp's units that gain most from a radiant item, each with its best one or two - a small table under the builds:
+// the unit (a click opens its item tables, the same numbers), the item, 名次差 (the sort), 登顶率, 前四率, 局数. Sorted by
+// 名次差, not by 登顶率: the head says so, the rule is in its tooltip. Folded with the other specials (no-special).
+function radPct(v) { return isNum(v) ? (Math.round(v * 1000) / 10) + '%' : '—'; }
+function radiantBlock(card, ctx) {
+  const rp = card.radiant;
+  if (!rp || !Array.isArray(rp.units) || !rp.units.length) return null;
+  const box = el('div', 'cc-special cc-radiant');
+  box.title = rp.rule || '';
+  box.appendChild(add(el('div', 'cc-rad-head'), el('span', 'cc-special-lab', '光装推荐'), el('span', 'cc-rad-sort', '按名次差排')));
+  const grid = el('div', 'cc-rad-grid');
+  ['', '光明装', '名次差', '登顶率', '前四率', '局数'].forEach((h) => grid.appendChild(el('span', 'cc-rad-th', h)));
+  rp.units.forEach((u) => {
+    (u.items || []).forEach((r, k) => {
+      const who = el('span', 'cc-rad-unit');
+      if (k === 0) {
+        const f = face(u.id, u.name, { cost: u.cost, size: 24, cls: 'cc-rad-face' });
+        who.appendChild(ctx.onUnit ? unitLink(f, u, ctx.onUnit) : f);
+        who.appendChild(el('span', 'cc-rad-uname', u.name || uname(u.id)));
+        who.title = u.name || uname(u.id);
+      }
+      const name = String((r.item || {}).name || '').replace(/^光明版/, '');
+      const tip = (u.name || uname(u.id)) + ' 带 ' + ((r.item || {}).name || '') + '：名次差 ' + (isNum(r.diff) ? r.diff.toFixed(2) : '?') +
+        '（带它的局比这个弈子不带它的局' + (isNum(r.diff) && r.diff < 0 ? '好 ' : '差 ') + (isNum(r.diff) ? Math.abs(r.diff).toFixed(2) : '?') + ' 名）' +
+        (r.letter ? '，评级 ' + r.letter : '') + '，登顶率 ' + radPct(r.win) + '，前四率 ' + radPct(r.top4) +
+        (isNum(r.avg) ? '，平均第 ' + r.avg.toFixed(2) + ' 名' : '') + (isNum(r.games) ? '，' + r.games + ' 局' : '');
+      const item = add(el('span', 'cc-rad-item'), ico('items', (r.item || {}).id, (r.item || {}).name, { size: 22, cls: 'cc-rad-ico', title: tip }),
+        el('span', 'cc-rad-iname', name));
+      item.title = tip;
+      const diff = el('span', 'cc-rad-num cc-rad-diff' + (r.letter ? ' l-' + r.letter : ''), isNum(r.diff) ? r.diff.toFixed(2) : '—');
+      diff.title = tip;
+      add(grid, who, item, diff, el('span', 'cc-rad-num', radPct(r.win)), el('span', 'cc-rad-num', radPct(r.top4)),
+        el('span', 'cc-rad-num cc-rad-games', isNum(r.games) ? String(r.games) : '—'));
+    });
+  });
+  box.appendChild(grid);
+  return box;
 }
 
 // 转职: the emblems Blitz counts among the comp's win conditions (compcard.emblems_needed, at most 2): the emblem, who
@@ -660,19 +847,92 @@ function levelUpNow(card, ctx) {
   return isNum(lv) && isNum((card.level_ups || {}).final) && lv >= card.level_ups.final;
 }
 
+// the builds the column shows: the first three carries, and the comp's main tank when he is not one of them (tanks.py:
+// his build is by his own statistics, Ray 2026-12-07: 肯定是优先带他胜率最高的那几件装备 - it shows wherever the guide
+// lists him)
+function shownCarries(card) {
+  const cs = card.carries || [];
+  const out = cs.slice(0, 3);
+  const main = cs.find((c) => c.tank && c.tank.rank === 0);
+  if (main && !out.includes(main)) out.push(main);
+  return out;
+}
+
+// under a main tank's build: its numbers by his statistics and the guide's own build with its numbers, both over all his
+// boards (every comp, not only this one: the last line says so); the rule in the tooltip. A short window folds the
+// guide's row and the last line (no-tanknote), the face keeps all of it in its tooltip
+function tankNums(x) {
+  const parts = [];
+  if (isNum(x.avg)) parts.push('均名 ' + x.avg.toFixed(2));
+  if (isNum(x.games)) parts.push(x.games + ' 局');
+  return parts.join(' · ');
+}
+function tankNote(c) {
+  const t = c.tank;
+  if (!t || !t.build) return null;
+  const who = c.name || uname(c.id);
+  const src = SOURCE_NAME[(t.was || {}).source] || '攻略';
+  const was = t.was || {};
+  const wasNums = tankNums(was) || '不到 100 局，没有它的统计';
+  const singles = (t.build.rows || []).map((r) => ((r.item || {}).name || '') + (isNum(r.avg) ? ' ' + r.avg.toFixed(2) : '')).join(' · ');
+  const box = el('div', 'cc-tanknote');
+  let text;
+  if (t.same) {
+    box.appendChild(add(el('div', 'cc-tank-row'), el('span', 'cc-tank-k', '主坦'), el('span', 'cc-tank-v', src + '这套也是他统计最好的 · ' + tankNums(t.build))));
+    text = who + '是主坦，' + src + '这套也是他按统计最好的一套：' + tankNums(t.build);
+  } else {
+    const head = t.source === 'items' ? '按单件统计' : '按统计';
+    box.appendChild(add(el('div', 'cc-tank-row'), el('span', 'cc-tank-k', '主坦' + head),
+      el('span', 'cc-tank-v', t.source === 'items' ? singles : tankNums(t.build))));
+    const row = add(el('div', 'cc-tank-row was'), el('span', 'cc-tank-k', src + '原配'));
+    const icons = el('span', 'cc-tank-icos');
+    (was.items || []).forEach((i) => icons.appendChild(ico('items', i.id, i.name, { size: 20, cls: 'cc-tank-ico', title: i.name })));
+    add(row, icons, el('span', 'cc-tank-v', wasNums));
+    box.appendChild(row);
+    text = who + '是主坦，装备按他自己的统计：' + (t.build.items || []).map((i) => i.name).join('、') + '（' +
+      (t.source === 'items' ? '没有够局数的三件套，取单件前三：' + singles : tankNums(t.build)) + '）；' + src + '原配 ' +
+      (was.items || []).map((i) => i.name).join('、') + '（' + wasNums + '）';
+  }
+  box.appendChild(el('div', 'cc-tank-foot', '统计是' + who + '在所有阵容里的，不只这套'));
+  text += '。统计是' + who + '在所有阵容里的，不只这套';
+  box.title = text + '\n' + (t.rule || '');
+  box.text = text;
+  return box;
+}
+
+// the items the comp's effect rules left out of a build (tanks.py, items.effect_reason; Ray 2026-12-07: 主C是法伤，主T为什么
+// 要带薄暮), a line each with its reason; what took their place (by the unit's statistics) and the rule in the tooltip. A
+// short window folds them (no-dropped), the face keeps them in its tooltip
+function droppedNote(c) {
+  const rows = (c.dropped || []).filter((r) => r && r.text);
+  if (!rows.length) return null;
+  const box = el('div', 'cc-dropped');
+  rows.forEach((r) => box.appendChild(add(el('div', 'cc-drop-row'), el('span', 'cc-drop-k', '不带'), el('span', 'cc-drop-v', r.text))));
+  const fit = c.refit;
+  let text = '不带' + rows.map((r) => r.text).join('；不带');
+  if (fit) {
+    text += '。空出的位置' + (fit.source === 'items' ? '补他单件统计最好的' : '换成他带着其余几件的最好三件套') +
+      (isNum(fit.avg) ? '（均名 ' + fit.avg.toFixed(2) + (isNum(fit.games) ? ' · ' + fit.games + ' 局' : '') + '）' : '');
+  }
+  box.title = text + '\n' + (c.dropped_rule || '') + (fit && fit.rule ? '\n' + fit.rule : '');
+  box.text = text;
+  return box;
+}
+
 // a carry's builds: the portrait and up to 3 rows of 3 items - its build (core items framed), then the other items
 // it holds most (the server's alternatives: the source's, then its most played), a row of them only when it is full;
-// the main carry's 光装 under its build
+// a main tank's build by his statistics with the guide's under it (tankNote); 光装推荐 and the fills under the builds
 function buildsCol(card, ctx) {
   const col = el('div', 'cc-builds');
   const live = ctx.live ? (ctx.view.carries || {}) : {};
   const rows = BUILD_ROWS[ctx.size] || 3;
-  (card.carries || []).slice(0, 3).forEach((c, ci) => {
+  shownCarries(card).forEach((c, ci) => {
     const lv = live[c.id] || {};
     const next = lv.next;
     const held = new Set(lv.held || []);
     const b = el('div', 'cc-build');
-    b.appendChild(face(c.id, c.name, { cost: c.cost, size: ctx.size === 'm' ? 36 : 44, cls: 'cc-build-face', title: c.name + unitAbout(c) }));
+    const bf = face(c.id, c.name, { cost: c.cost, size: ctx.size === 'm' ? 36 : 44, cls: 'cc-build-face', title: c.name + unitAbout(c) });
+    b.appendChild(ctx.onUnit ? unitLink(bf, c, ctx.onUnit) : bf);
     (emblemMap(card)[c.id] || []).forEach((e) => b.appendChild(emblemBadge([e], 'cc-emb-badge emb-i' + e.i)));  // shown when the board lacks it
     const grid = el('div', 'cc-build-items');
     const seen = new Set();
@@ -689,13 +949,28 @@ function buildsCol(card, ctx) {
       list.forEach((i) => {
         shown.add(i.id);
         const cls = (r === 0 && i.core ? 'core' : '') + (r === 0 && i.fill ? ' fill' : '') + (next && next.item === i.id ? ' next' : '') + (held.has(i.id) ? ' held' : '');
+        const what = i.fill ? fillTip(i) : i.core ? '（核心）' : c.tank && !c.tank.same ? '（主坦按统计）' : '（成装）';
         row.appendChild(ico('items', i.id, i.name, { cls: ('cc-item ' + cls).trim(),
-          title: i.name + (r === 0 ? (i.fill ? fillTip(i) : i.core ? '（核心）' : '（成装）') : '（也常带）') + (held.has(i.id) ? '（已有）' : '') }));
+          title: i.name + (r === 0 ? what : '（也常带）') + (held.has(i.id) ? '（已有）' : '') }));
       });
       grid.appendChild(row);
     });
     b.appendChild(grid);
-    const carry = add(el('div', 'cc-carry'), b);  // the build and its next item stay together when the builds go under the board
+    // the main tank drawn past the first three (shownCarries) is the "extra" build a window too short for the rest folds last
+    // (no-extra, with the first line of his note)
+    const carry = add(el('div', 'cc-carry' + (c.tank ? ' main-tank' : '') + (ci >= 3 ? ' extra' : '')), b);  // the build and its next item stay together when the builds go under the board
+    const tn = tankNote(c);
+    if (tn) {
+      carry.appendChild(tn);
+      const f = b.querySelector ? b.querySelector('.cc-build-face') : null;
+      if (f) f.title = (c.name || uname(c.id)) + '（主坦）：' + tn.text;
+    }
+    const dn = droppedNote(c);
+    if (dn) {
+      carry.appendChild(dn);
+      const f = b.querySelector ? b.querySelector('.cc-build-face') : null;
+      if (f) f.title = (f.title || c.name || uname(c.id)) + '\n' + dn.text;
+    }
     // a build off the unit's usual role (compcard.off_role_notes: a tank's damage build, Ray 2026-11-30) says why under it;
     // folded in a short window, its face keeps it in the tooltip
     if (c.off_role && c.off_role.text) {
@@ -709,9 +984,10 @@ function buildsCol(card, ctx) {
       add(n, next.name);
       carry.appendChild(n);
     }
-    if (ci === 0) { const sp = specialRow(c); if (sp) carry.appendChild(sp); }  // 光装 under the build and its 先做
     col.appendChild(carry);
   });
+  const rad = radiantBlock(card, ctx);  // 光装推荐 with the builds (it took the place of the main carry's 光装 row)
+  if (rad) col.appendChild(rad);
   const fills = fillsBlock(card, ctx);
   if (fills) col.appendChild(fills);
   return col;
@@ -1133,16 +1409,18 @@ function renderCard(ctx, card) {
     // the offer page's card; in a short window the 纹章 box and the augment row fold last, then the board's hexes shrink,
     // then the units off the board (另带) fold to one line
     steps.push(capTraits, () => foldSection(secs.carousel), () => foldSection(secs.unlock), () => foldSection(secs.levelup), () => wrap.classList.add('no-special'),
-      () => foldSection(secs.emblem), () => wrap.classList.add('no-alts'), () => wrap.classList.add('no-fills'), () => wrap.classList.add('no-offrole'), () => foldSection(secs.tempo),
-      () => wrap.classList.add('aug-bare'), () => foldSection(secs.craft), () => foldSection(secs.augs), () => wrap.classList.add('small-board'),
-      () => foldUnplaced(wrap));
+      () => foldSection(secs.emblem), () => wrap.classList.add('no-alts'), () => wrap.classList.add('no-fills'), () => wrap.classList.add('no-offrole'),
+      () => wrap.classList.add('no-tanknote'), () => wrap.classList.add('no-dropped'), () => foldSection(secs.tempo),
+      () => wrap.classList.add('aug-bare'), () => foldSection(secs.craft), () => foldSection(secs.augs), () => wrap.classList.add('no-extra'),
+      () => wrap.classList.add('small-board'), () => foldUnplaced(wrap));
   } else {
     // the game page's card: the augments' names, the traits past 8, 要解锁 (the left column says it for the units still
     // to get), the 选秀 box, 转型 to its counts, the augment row, the main carry's 光装, 转职, the carries' other items
     // (rows 2 and 3 of a build), and 节奏 last
     steps.push(() => wrap.classList.add('aug-bare'), capTraits, () => foldSection(secs.variants), () => foldSection(secs.unlock), () => foldSection(secs.levelup), () => foldSection(secs.carousel),
       () => wrap.classList.add('tf-folded'), () => foldSection(secs.augs), () => wrap.classList.add('no-special'), () => foldSection(secs.emblem),
-      () => wrap.classList.add('no-alts'), () => wrap.classList.add('no-fills'), () => wrap.classList.add('no-offrole'), () => foldSection(secs.tempo));
+      () => wrap.classList.add('no-alts'), () => wrap.classList.add('no-fills'), () => wrap.classList.add('no-offrole'), () => wrap.classList.add('no-tanknote'), () => wrap.classList.add('no-dropped'),
+      () => foldSection(secs.tempo), () => wrap.classList.add('no-extra'));
   }
   wrap.fold = steps;
   wrap.boxes = [wrap];

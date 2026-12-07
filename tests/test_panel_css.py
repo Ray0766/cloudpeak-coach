@@ -337,7 +337,7 @@ def test_one_bar_for_every_page_its_nav_straight_on_it_wrapping_instead_of_a_men
     assert not small, small
     for sheet in ("panel.css", "home.css", "pages.css", "style.css"):
         sels = [s for s, _ in rules(sheet) + [r for _, rs in blocks(sheet) for r in rs]]
-        assert not [x for x in sels if re.search(r"\.nav-(item|sep)|\.navbar|\.top-nav", x)], sheet
+        assert not [x for x in sels if re.search(r"\.nav-(item|sep)\b|\.navbar\b|\.top-nav\b", x)], sheet
         assert sheet == "panel.css" or "var(--app-" in _css(sheet), sheet  # the game page keeps its own palette under the bar
     pnav = [d for s, d in rules("pages.css") if s == "html.pg-on #pnav"]
     assert pnav and "overflow-x" not in pnav[-1] and "height" not in pnav[-1]

@@ -292,6 +292,7 @@ def load_data(cfg: dict[str, Any], setdata: Any, ext_dir: Path | None = None) ->
     from .blitz import link_metatft, load_blitz
     from .compcard import load_blitz_raw
     from .extstats import load_bundle, queue_for
+    from . import tanks
     from .sheets import load_sheets
     from .stats import unit_alias_map
 
@@ -300,6 +301,7 @@ def load_data(cfg: dict[str, Any], setdata: Any, ext_dir: Path | None = None) ->
     bundle, blitz = load_bundle(set_key, meta_dir), load_blitz(set_key, blitz_dir)
     if blitz is not None:
         link_metatft(blitz["comps"], (bundle or {}).get("comps"))
+    tanks.apply(bundle, blitz, setdata)  # main tanks built by their statistics, as live
     try:
         sheets = load_sheets(set_key)
     except Exception:  # the sheets only feed the augment scores and the comp card
@@ -552,9 +554,10 @@ def _craft_read(blocks: dict[str, Any]) -> dict[str, Any] | None:
     old = {p.get("item") for p in ((items.get("combine") or {}).get("plan") or {}).get("pairs") or [] if isinstance(p, dict)}
     main = [w for w in wants if w[2]]
     # utility items (``items.UTILITY_GROUPS``) the advice makes: one of a group already in hand (a completed copy, or a row
-    # before it) is a duplicate; one for the main carry is a utility item on the main carry; any item for a fielded unit
-    # outside the target comp's board goes to a filler unit (挂件)
-    from .items import utility_group
+    # before it) is a duplicate; one for the main carry is a utility item on the main carry (not a 护甲击碎 one:
+    # ``items.UTILITY_ON_MAIN``, a physical main carry's 最后的轻语, 2026-12-07); any item for a fielded unit outside the
+    # target comp's board goes to a filler unit (挂件)
+    from .items import UTILITY_ON_MAIN, utility_group
 
     rows = ([r for r in plan.get("build") or [] if isinstance(r, dict)] + [r for r in plan.get("use") or [] if isinstance(r, dict)]
             + [r for r in plan.get("keep") or [] if isinstance(r, dict) and r.get("item")]
@@ -567,7 +570,7 @@ def _craft_read(blocks: dict[str, Any]) -> dict[str, Any] | None:
             continue
         dupe += g in seen
         seen.add(g)
-        main_utility += bool(plan.get("carry")) and r.get("unit") == plan.get("carry")
+        main_utility += bool(plan.get("carry")) and r.get("unit") == plan.get("carry") and g not in UTILITY_ON_MAIN
     units = set(((plan.get("target") or {}).get("units")) or []) if isinstance(plan.get("target"), dict) else None
     craft = items.get("craft") if isinstance(items.get("craft"), dict) else {}
     holders = ([_get_unit(r) for r in rows] + [_get_unit((b.get("now") or {}).get("holder")) for b in craft.get("bases") or [] if isinstance(b, dict)]

@@ -49,7 +49,7 @@ from urllib.parse import quote
 
 from .blitz import CACHE_DIR as BLITZ_DIR
 from .blitz import METATFT_LINK_MIN, _Ids, link_metatft
-from .comps import HOLDER_MIN, LEVELLING_NAMES, PRIOR_GAMES, Lookup, _signature, build_carries
+from .comps import HOLDER_MIN, LEVELLING_NAMES, PRIOR_GAMES, Lookup, _left_out, _signature, build_carries
 from .models import Comp, SetData, Sheets
 from .pool import planner_info
 from .recommend import comp_name
@@ -427,12 +427,19 @@ def _played(metatft: dict[str, Any] | None, uid: str, lk: Lookup) -> list[str]:
     return [i for i in sorted(share, key=lambda i: -share[i]) if share[i] >= ALT_PLAYED_MIN and lk.match_kind(i) == "completed"]
 
 
-def _alternatives(uid: str, build: Sequence[str], first: Iterable[str], metatft: dict[str, Any] | None, lk: Lookup) -> list[dict[str, Any]]:
+def _alternatives(uid: str, build: Sequence[str], first: Iterable[str], metatft: dict[str, Any] | None, lk: Lookup,
+                  rules: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Up to ALT_ITEMS other items for a carry: ``first`` (the source's own: Blitz holders, other builds), then the
-    items the unit holds most in MetaTFT's per-unit table (``_played``); none of the build."""
+    items the unit holds most in MetaTFT's per-unit table (``_played``); none of the build, none the comp's effect rules
+    leave out for it (``rules``: ``items.effect_reason``)."""
+    from .items import effect_reason, utility_group
+
     seen = set(build)
     out = []
+    taken = (rules or {}).get("taken") or {}
     for iid in list(first) + _played(metatft, uid, lk):
+        if iid and utility_group(iid) and effect_reason(iid, uid, rules, lk, taken) is not None:
+            continue
         if iid and iid not in seen and len(out) < ALT_ITEMS:
             seen.add(iid)
             out.append(iid)
@@ -457,12 +464,18 @@ def _carries(b: dict[str, Any], m: dict[str, Any] | None, lk: Lookup, metatft: d
             if isinstance(share, (int, float)) and share >= HOLDER_MIN and h.get("id"):
                 held.setdefault(h["id"], []).append((float(it.get("pick_rate") or 0.0), it["id"], float(share)))
     builds: dict[str, list[dict[str, Any]]] = {}
-    for bd in (m or {}).get("builds") or []:
-        if isinstance(bd, dict) and bd.get("unit") and isinstance(bd.get("items"), list):
+    rules = b.get("effects") if isinstance(b.get("effects"), dict) else None  # the comp's effect rules (tanks.py)
+    for bd in (m or {}).get("builds") or []:  # the linked comp's builds the rules leave whole (as comps._from_blitz)
+        if isinstance(bd, dict) and bd.get("unit") and isinstance(bd.get("items"), list) and not (
+                rules and _left_out([str(i) for i in bd["items"]], bd["unit"], rules, rules.get("taken") or {}, lk)):
             builds.setdefault(bd["unit"], []).append(bd)
     carries = [u for u in b.get("carry_units") or [] if isinstance(u, str)] or [u for u, x in by_unit.items() if x.get("items")]
-    # the damage carries first: Blitz lists a tank first in some comps (古典乐 · 锤石), the builds column leads with the main carry
-    carries.sort(key=lambda u: _tank_build([i for i in (by_unit.get(u) or {}).get("items") or [] if isinstance(i, str)], lk))
+    # the comp's main tanks (tanks.py) too, the guide listing them as carries or not: their builds are by their statistics
+    rank = {uid: int(u["tank"].get("rank") or 0) for uid, u in by_unit.items() if isinstance(u.get("tank"), dict)}
+    carries += [u for u in sorted(rank, key=rank.get) if u not in carries]
+    # the damage carries first: Blitz lists a tank first in some comps (古典乐 · 锤石), the builds column leads with the main
+    # carry; then the main tanks, the first first
+    carries.sort(key=lambda u: (_tank_build([i for i in (by_unit.get(u) or {}).get("items") or [] if isinstance(i, str)], lk), rank.get(u, 99)))
     out = []
     for uid in carries:
         unit = by_unit.get(uid) or {}
@@ -480,11 +493,50 @@ def _carries(b: dict[str, Any], m: dict[str, Any] | None, lk: Lookup, metatft: d
             "items": items,
             "alternatives": [{**a, "pick_rate": _num(share[a["id"]][0], 3) if a["id"] in share else None,
                               "share": _num(share[a["id"]][1], 3) if a["id"] in share else None}
-                             for a in _alternatives(uid, build, [x[1] for x in alts] + [str(i) for bd in mbuilds for i in bd["items"]], metatft, lk)],
+                             for a in _alternatives(uid, build, [x[1] for x in alts] + [str(i) for bd in mbuilds for i in bd["items"]], metatft, lk, rules)],
             "metatft_builds": [{"items": [_item(str(i), lk) for i in bd["items"]], "games": _int(bd.get("games")),
                                 "avg_place": _num(bd.get("avg_place"), 2)} for bd in mbuilds],
+            **_tank_part(unit.get("tank"), lk),
+            **_dropped_part(unit, lk),
         })
     return out
+
+
+def _dropped_part(unit: dict[str, Any] | None, lk: Lookup) -> dict[str, Any]:
+    """``{"dropped": [{item, why, text}], "refit": {source, avg, games} | None, "dropped_rule"}`` for a unit whose build the
+    comp's effect rules left items out of (``tanks.fit_comp``: a reason per item; ``refit``: what took their place, by
+    the unit's statistics), {} for another."""
+    from .items import RULE_EFFECTS
+    from .tanks import RULE_REFIT
+
+    rows = [r for r in (unit or {}).get("dropped") or [] if isinstance(r, dict) and r.get("item")]
+    if not rows:
+        return {}
+    fit = (unit or {}).get("refit") if isinstance((unit or {}).get("refit"), dict) else None
+    return {"dropped": [{"item": _item(str(r["item"]), lk), "why": r.get("why"), "text": r.get("text")} for r in rows],
+            "refit": {"source": fit.get("source"), "avg": fit.get("avg"), "games": fit.get("games"), "rule": RULE_REFIT} if fit else None,
+            "dropped_rule": RULE_EFFECTS}
+
+def _tank_part(note: dict[str, Any] | None, lk: Lookup) -> dict[str, Any]:
+    """``{"tank": ...}`` for a main tank's carry (``tanks.py``; {} for another unit): his build by his own statistics beside
+    the guide's, each with its numbers over all his boards (every comp, not only this one), the items as the card draws
+    them: ``{rank, same, source ("build" | "items": his three best single items, each's numbers in ``rows``), scope "all",
+    build: {items, avg, games, diff, letter, top4, win, rows}, was: {items, source, avg, games, ...}, rule, min_games}``."""
+    if not isinstance(note, dict) or not isinstance(note.get("build"), dict):
+        return {}
+    from .tanks import TANK_MIN_GAMES
+
+    b, w = note["build"], note.get("was") or {}
+
+    def nums(x: dict[str, Any]) -> dict[str, Any]:
+        return {k: x.get(k) for k in ("avg", "games", "diff", "letter", "top4", "win")}
+
+    return {"tank": {
+        "rank": note.get("rank"), "same": bool(note.get("same")), "source": b.get("source"), "scope": "all",
+        "build": {"items": [_item(str(i), lk) for i in b.get("items") or []], **nums(b),
+                  "rows": [{**r, "item": _item(str(r["item"]), lk)} for r in b.get("rows") or [] if isinstance(r, dict) and r.get("item")]},
+        "was": {"items": [_item(str(i), lk) for i in w.get("items") or []], "source": w.get("source"), **nums(w)},
+        "rule": note.get("rule"), "min_games": TANK_MIN_GAMES}}
 
 
 def _traits(unit_ids: Sequence[str], blitz_traits: Iterable[dict[str, Any]] | None, lk: Lookup) -> list[dict[str, Any]]:
@@ -686,10 +738,12 @@ def _metatft_card(m: dict[str, Any], setdata: SetData, metatft: dict[str, Any] |
                                for i in max(builds[uid], key=lambda bd: bd.get("games") or 0)["items"]],
                      "alternatives": _alternatives(uid, [str(i) for i in max(builds[uid], key=lambda bd: bd.get("games") or 0)["items"]],
                                                    [str(i) for bd in sorted(builds[uid], key=lambda bd: -(bd.get("games") or 0))[1:] for i in bd["items"]],
-                                                   metatft, lk),
+                                                   metatft, lk, m.get("effects") if isinstance(m.get("effects"), dict) else None),
+                     **_dropped_part(max(builds[uid], key=lambda bd: bd.get("games") or 0), lk),
                      "metatft_builds": [{"items": [_item(str(i), lk) for i in bd["items"]], "games": _int(bd.get("games")),
                                          "avg_place": _num(bd.get("avg_place"), 2)}
-                                        for bd in sorted(builds[uid], key=lambda bd: -(bd.get("games") or 0))[:METATFT_BUILDS]]}
+                                        for bd in sorted(builds[uid], key=lambda bd: -(bd.get("games") or 0))[:METATFT_BUILDS]],
+                     **_tank_part(next((bd["tank"] for bd in builds[uid] if isinstance(bd.get("tank"), dict)), None), lk)}
                     for uid in carries],
         "augments": _augments([], _letters(mid, metatft, comp_guides, setdata, notes), academy.augments if academy else [], setdata),
         "carousel": [],
@@ -704,6 +758,16 @@ def _metatft_card(m: dict[str, Any], setdata: SetData, metatft: dict[str, Any] |
 
 
 def _academy_card(c: Comp, setdata: SetData, metatft: dict[str, Any] | None, blitz: dict[str, Any] | None, lk: Lookup) -> dict[str, Any]:
+    from dataclasses import replace
+
+    from .tanks import fit_comp
+
+    # its builds by the comp's effect rules and its main tanks by their statistics, as the Blitz and MetaTFT comps at their
+    # load (tanks.py)
+    rules, fitted = fit_comp([(u.id, list(u.items), float(len(u.items))) for u in c.units], [u.id for u in c.units if u.role == "carry"],
+                             (metatft or {}).get("unit_items"), lk, "academy")
+    tnotes = {uid: g["tank"] for uid, g in fitted.items() if g["tank"] is not None}
+    c = replace(c, units=[replace(u, items=list(fitted[u.id]["items"])) if u.id in fitted and not fitted[u.id]["same"] else u for u in c.units])
     unit_ids = [u.id for u in c.units]
     pool = [(str(b.get("id")), {u.get("id") for u in b.get("units") or [] if isinstance(u, dict)}, float((b.get("stats") or {}).get("nb_games") or 0))
             for b in (blitz or {}).get("comps") or [] if isinstance(b, dict)]
@@ -729,8 +793,10 @@ def _academy_card(c: Comp, setdata: SetData, metatft: dict[str, Any] | None, bli
         "units": units,
         "traits": _traits(unit_ids, None, lk),
         "carries": [{**_unit_base(u.id, lk), "star": u.star, "items": [{**_item(i, lk), "core": False, "improvement": None} for i in u.items],
-                     "alternatives": _alternatives(u.id, list(u.items), [], metatft, lk), "metatft_builds": []}
-                    for u in sorted((u for u in c.units if u.items), key=lambda u: _tank_build(list(u.items), lk))],
+                     "alternatives": _alternatives(u.id, list(u.items), [], metatft, lk, rules), "metatft_builds": [],
+                     **_tank_part(tnotes.get(u.id), lk), **_dropped_part(fitted.get(u.id), lk)}
+                    for u in sorted((u for u in c.units if u.items),
+                                    key=lambda u: (_tank_build(list(u.items), lk), tnotes[u.id]["rank"] if u.id in tnotes else 99))],
         "augments": _augments([], None, c.augments, setdata),
         "carousel": [],
         "tempo": {"type": None, "label": c.style, "level_stage": {}, "level_rolling_gold": {}, "roll_level": None, "roll_stage": None,
@@ -894,12 +960,15 @@ def comp_card(
     card["emblems_needed"] = emblems_needed(comp if kind == "blitz" else None, lk)
     card["emblem_tips"] = _academy_tips(card, sheets, EMBLEM_WORD)
     card["level_ups"] = level_ups(card, lk)
-    # the main carry's best radiant item and artifact (pages.special_items: over all its MetaTFT boards; the comps'
-    # own item rows hold too few radiant boards - Blitz had 18 radiant rows over its 48 comps on 2026-11-29)
-    if card.get("carries") and isinstance((metatft or {}).get("unit_items"), dict):
-        from .pages import special_items
+    # 光明装 picks: which of the comp's units gains most from a radiant item, and which (pages.radiant_picks: over all
+    # the unit's MetaTFT boards, the 弈子 page's rule; the comps' own item rows hold too few radiant boards - Blitz had
+    # 18 radiant rows over its 48 comps on 2026-11-29). It took the place of the main carry's 光装 row (2026-12-07).
+    card["radiant"] = None
+    if isinstance((metatft or {}).get("unit_items"), dict):
+        from .pages import radiant_picks
 
-        card["carries"][0]["specials"] = special_items(card["carries"][0]["id"], metatft["unit_items"], lk)
+        card["radiant"] = radiant_picks([u["id"] for u in card.get("units") or [] if isinstance(u, dict) and u.get("id")],
+                                        metatft["unit_items"], lk)
     return card
 
 

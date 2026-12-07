@@ -29,6 +29,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from . import tanks
 from .advisor import econ_call
 from .autocap import open_autocheck, strip_off, whole_strip
 from .capture import STALE_S, Frame, ScreenGrabber, blank_rect, open_capture
@@ -865,6 +866,7 @@ class LiveMonitor:
         if self._bundle_thread and self._bundle_thread.is_alive():
             return
         bundle = load_bundle(self.setdata.set_key)
+        tanks.apply(bundle, None, self.setdata)  # its comps' main tanks built by their statistics (the Blitz comps: at their load)
         with self._lock:
             if bundle is not None:
                 self.bundle = bundle
@@ -893,6 +895,7 @@ class LiveMonitor:
                 res = sync_metatft(self.setdata, db, Fetcher(max_age_s=max_age), log=lambda m: None)
             finally:
                 db.close()
+            tanks.apply(res["bundle"], None, self.setdata)
             with self._lock:
                 self.bundle = res["bundle"]
             self.timeline.write("stats_sync", counts=res["counts"])
@@ -917,9 +920,11 @@ class LiveMonitor:
             return
         blitz = load_blitz(self.setdata.set_key)
         with self._lock:
-            metatft = (self.bundle or {}).get("comps")
+            bundle = self.bundle
+            metatft = (bundle or {}).get("comps")
         if blitz is not None:
             link_metatft(blitz["comps"], metatft)
+            tanks.apply(bundle, blitz, self.setdata)  # main tanks by the bundle's statistics (its comps already: at its load)
             with self._lock:
                 self.blitz = blitz
         try:
@@ -938,6 +943,9 @@ class LiveMonitor:
         state: dict[str, Any]
         try:
             blitz = sync_blitz(self.setdata, cfg, metatft_comps=metatft, log=lambda m: None)
+            with self._lock:
+                bundle = self.bundle
+            tanks.apply(bundle, blitz, self.setdata)
             with self._lock:
                 self.blitz = blitz
             self.timeline.write("blitz_sync", query=blitz["query"], comps=len(blitz["comps"]), linked=blitz["metatft_linked"], note=blitz["note"])

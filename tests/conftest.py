@@ -156,6 +156,17 @@ def _private_identity(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _private_layouts(tmp_path, monkeypatch):
+    """Tests never read or write the player's own boards in data/ (layouts.json): an app built in a test keeps them in
+    tmp_path, and the store it put in use (layouts.use) is dropped after the test."""
+    from cloudpeak import layouts
+
+    monkeypatch.setattr(layouts, "default_path", lambda: tmp_path / layouts.FILE_NAME)
+    yield
+    layouts.use(None)
+
+
+@pytest.fixture(autouse=True)
 def _testclient_host(monkeypatch):
     """Starlette's TestClient sends Host: testserver; the panel answers only its own names and IP literals."""
     import cloudpeak.server as server

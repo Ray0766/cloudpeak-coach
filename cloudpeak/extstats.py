@@ -209,9 +209,18 @@ def parse_unit_items(doc: Any, unit_id: str, set_key: str, source: str) -> list[
 UNIT_ITEMS_KEY = "unit_items"  # the bundle key of ``unit_item_table``
 
 
+RATE_KEYS = ("top4", "win")  # kept per row since 2026-12-07 (a comp's 光明装 picks show them: pages.radiant_picks)
+BUILDS_KEY = "unit_builds"  # since 2026-12-07: every unit's three-item builds (a comp's main tank is built by them: tanks.py)
+BUILD_KEEP_GAMES = 100  # a build kept in the bundle from this many boards (tanks.TANK_MIN_GAMES is 500); the totals count all
+
+
 def _stat(places: Any) -> dict[str, Any] | None:
     st = summarize_places(places)
-    return {"games": st["games"], "avg_place": round(st["avg_place"], 4)} if st else None
+    return _compact(st) if st else None
+
+
+def _compact(st: dict[str, Any]) -> dict[str, Any]:
+    return {"games": st["games"], "avg_place": round(st["avg_place"], 4), **{k: round(st[k], 4) for k in RATE_KEYS}}
 
 
 def unit_item_table(
@@ -222,9 +231,11 @@ def unit_item_table(
     ``units_doc`` / ``items_doc``: tft-stat-api/units and /items; ``unit_docs``: {unit id:
     unit_detail_items document}. Documents of another set are skipped. Returns
     {"source", "set_key", "updated" (ms epoch of the units document), "units": {unit: {games,
-    avg_place}} (the unit's baseline), "items": {item: {games, avg_place}} (item overall),
-    "unit_items": {unit: {item: {games, avg_place}}} (boards where the unit held >= 1 copy)},
-    or None when there is no unit baseline at all."""
+    avg_place, top4, win}} (the unit's baseline), "items": {item: {games, avg_place, top4, win}} (item
+    overall), "unit_items": {unit: {item: {games, avg_place, top4, win}}} (boards where the unit held
+    >= 1 copy), "unit_builds": {unit: {games, avg_place (all its listed three-item boards: the 弈子 page's
+    三神装 population), "builds": {"item|item|item" (ids sorted): {games, avg_place, top4, win}} (the builds
+    of BUILD_KEEP_GAMES+ boards)}}}, or None when there is no unit baseline at all."""
 
     def ok(doc: Any) -> bool:
         return isinstance(doc, dict) and _set_of(doc) in ("", set_key)
@@ -242,17 +253,28 @@ def unit_item_table(
         if st and isinstance(r.get("itemName"), str):
             items[r["itemName"]] = st
     per_unit: dict[str, dict[str, Any]] = {}
+    per_builds: dict[str, dict[str, Any]] = {}
     for uid, doc in unit_docs.items():
         if not ok(doc):
             continue
-        rows = {}
+        rows, builds, n, s = {}, {}, 0, 0.0
         for r in parse_unit_items(doc, uid, set_key, source):
             if r["kind"] == "unit_item":
-                rows[r["key2"]] = {"games": r["games"], "avg_place": round(r["avg_place"], 4)}
+                rows[r["key2"]] = _compact(r)
+            elif r["kind"] == "unit_build":
+                names = str(r["key2"]).split("|")
+                if len(names) != 3 or not all(names):
+                    continue
+                n, s = n + r["games"], s + r["games"] * r["avg_place"]
+                if r["games"] >= BUILD_KEEP_GAMES:
+                    builds["|".join(sorted(names))] = _compact(r)
         if rows:
             per_unit[uid] = rows
+        if n:
+            per_builds[uid] = {"games": n, "avg_place": round(s / n, 4), "builds": builds}
     updated = units_doc.get("updated") if isinstance(units_doc, dict) else None
-    return {"source": source, "set_key": set_key, "updated": updated, "units": units, "items": items, "unit_items": per_unit}
+    return {"source": source, "set_key": set_key, "updated": updated, "units": units, "items": items, "unit_items": per_unit,
+            BUILDS_KEY: per_builds}
 
 
 def load_unit_items(set_key: str, cache_dir: Path | None = None, queue: str = "pbe") -> dict[str, Any] | None:
@@ -468,9 +490,38 @@ def queue_set(channel: str, get: Callable[[str], Any] | None = None) -> tuple[st
     return _set_of(doc), len(parse_comps(doc))
 
 
+def _without_rates(table: Any) -> bool:
+    """A unit x item table written before its rows kept ``RATE_KEYS`` or it kept the builds (``BUILDS_KEY``)."""
+    if not isinstance(table, dict) or not isinstance(table.get("unit_items"), dict):
+        return False
+    row = next((r for rows in table["unit_items"].values() if isinstance(rows, dict) for r in rows.values()), None)
+    return isinstance(row, dict) and (any(k not in row for k in RATE_KEYS) or BUILDS_KEY not in table)
+
+
+_RATES_MEMO: dict[tuple[str, int, int, str], Any] = {}  # (bundle path, mtime, size, its table's ``updated``) -> the table with rates
+
+
+def _with_rates(path: Path, table: dict[str, Any], set_key: str, cache_dir: Path | None, queue: str) -> dict[str, Any]:
+    """``table`` read again from the same sync's raw documents with the rates (the units document's ``updated``
+    the same); as it is when they are gone or newer. Read once per bundle file (the live loop loads it every few
+    minutes)."""
+    try:
+        st = path.stat()
+    except OSError:
+        return table
+    key = (str(path), st.st_mtime_ns, st.st_size, str(table.get("updated")))
+    if key not in _RATES_MEMO:
+        _RATES_MEMO.clear()
+        fresh = load_unit_items(set_key, cache_dir, queue)
+        ok = fresh is not None and fresh.get("updated") == table.get("updated") and not _without_rates(fresh)
+        _RATES_MEMO[key] = fresh if ok else None
+    return _RATES_MEMO[key] or table
+
+
 def load_bundle(set_key: str, cache_dir: Path | None = None) -> dict[str, Any] | None:
     """The cached bundle. One written before ``unit_items`` existed gets that table from the raw
-    documents of the same sync, still in the cache (None when they are gone)."""
+    documents of the same sync, still in the cache (None when they are gone); one written before the
+    table's rows kept the top-4 / win rates, or the builds, gets them the same way (``_with_rates``)."""
     path = (Path(cache_dir) if cache_dir is not None else CACHE_DIR) / f"bundle-{set_key}.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -481,6 +532,8 @@ def load_bundle(set_key: str, cache_dir: Path | None = None) -> dict[str, Any] |
     queue = "pbe" if str(data.get("source") or "").endswith("-pbe") else "1100"
     if UNIT_ITEMS_KEY not in data:
         data[UNIT_ITEMS_KEY] = load_unit_items(set_key, cache_dir, queue)
+    elif _without_rates(data[UNIT_ITEMS_KEY]):
+        data[UNIT_ITEMS_KEY] = _with_rates(path, data[UNIT_ITEMS_KEY], set_key, cache_dir, queue)
     if any(isinstance(c, dict) and "augments" not in c for c in data["comps"]):  # written before clusters kept their augments
         raw = _raw_cluster_augments(path.parent, queue) or {}
         for c in data["comps"]:

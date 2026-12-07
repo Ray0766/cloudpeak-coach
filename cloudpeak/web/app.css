@@ -93,6 +93,10 @@
   transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease; }
 .nav-item:hover { color: var(--app-gold); border-color: var(--app-line); background: light-dark(rgba(214, 180, 95, 0.08), rgba(255, 255, 255, 0.04)); }
 .nav-item.on { color: var(--app-dark); background: var(--app-gold-grad); border-color: transparent; font-weight: 700; box-shadow: 0 2px 10px light-dark(rgba(168, 128, 40, 0.22), rgba(214, 180, 95, 0.22)); }
+/* In a live game (the game page's and the offer page's bar; moved here from panel.css 2026-12-07: the nav is styled in this sheet only), 实时教练 stays highlighted while secondary reference links stay quietly accessible */
+body.mode-game .topbar .top-nav .nav-item:not(.on), body.mode-offer .topbar .top-nav .nav-item:not(.on) { opacity: 0.72; }
+body.mode-game .topbar .top-nav .nav-item:not(.on):hover, body.mode-offer .topbar .top-nav .nav-item:not(.on):hover,
+body.mode-game .topbar .top-nav .nav-item:not(.on):focus-visible, body.mode-offer .topbar .top-nav .nav-item:not(.on):focus-visible { opacity: 1; }
 .nav-item.nav-back { color: var(--app-dark); background: var(--app-gold-grad); border-color: transparent; font-weight: 700; margin-right: 6px; }
 .nav-item[hidden] { display: none; }
 

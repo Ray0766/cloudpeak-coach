@@ -69,10 +69,12 @@ def test_a_units_best_radiant_and_artifact_are_the_ones_it_does_best_with():
                  items=[Item(id="R1", names={"zh_cn": "光明一"}, kind="radiant"), Item(id="R2", names={"zh_cn": "光明二"}, kind="radiant"),
                         Item(id="A1", names={"zh_cn": "神器一"}, kind="artifact"), Item(id="C1", names={"zh_cn": "成装"}, kind="completed")])
     table = {"units": {"U": {"games": 10000, "avg_place": 4.5}},
-             "unit_items": {"U": {"R1": {"games": 400, "avg_place": 3.9}, "R2": {"games": 400, "avg_place": 3.5},
+             "unit_items": {"U": {"R1": {"games": 600, "avg_place": 3.9}, "R2": {"games": 600, "avg_place": 3.5},
+                                  "R3": {"games": 400, "avg_place": 2.0},  # under pages.RADIANT_MIN_GAMES boards: not named
                                   "A1": {"games": 400, "avg_place": 4.9}, "C1": {"games": 4000, "avg_place": 3.0}}}}
+    sd.items.append(Item(id="R3", names={"zh_cn": "光明三"}, kind="radiant"))
     got = special_items("U", table, sd)
-    assert got["radiant"]["item"]["id"] == "R2" and got["radiant"]["diff"] < 0 and got["radiant"]["games"] == 400
+    assert got["radiant"]["item"]["id"] == "R2" and got["radiant"]["diff"] < 0 and got["radiant"]["games"] == 600
     assert got["artifact"] is None  # worse with it than without: not recommended
     assert special_items("X", table, sd) == {"radiant": None, "artifact": None}
 

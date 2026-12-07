@@ -12,12 +12,12 @@ What is in it, and nothing else:
     ext_stats.json                             MetaTFT's rows of the statistics database (stats.db: ext_stats)
     cloudpeak-pack.json                        what the pack is: format, set, channel, when, each file's time
 
-None of the player's own: their games and the salt their hashes use, the identity, the plan, the settings,
-the browser profiles, the logs. An import takes a pack only when every name in it is one of the above, for the
-app's own set and channel, within the size limits; it writes each file whole (a temp file, then a rename), gives
-it the time it had in the friend's folder (so a cache is as old as it really is, and the app asks again for what
-is out of date), and replaces the set's MetaTFT rows in stats.db in one transaction, the player's games left as
-they are. A pack is data: parsed, never run.
+None of the player's own: their games and the salt their hashes use, the identity, the plan, the settings, the
+boards they moved (layouts.json), the browser profiles, the logs. An import takes a pack only when every name in it
+is one of the above, for the app's own set and channel, within the size limits; it writes each file whole (a temp
+file, then a rename), gives it the time it had in the friend's folder (so a cache is as old as it really is, and the
+app asks again for what is out of date), and replaces the set's MetaTFT rows in stats.db in one transaction, the
+player's games left as they are. A pack is data: parsed, never run.
 """
 
 from __future__ import annotations

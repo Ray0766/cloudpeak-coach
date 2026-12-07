@@ -435,8 +435,10 @@ class Panel:
             except Exception as exc:  # the swaps as fielding found them stand
                 if on_error is not None:
                     on_error("fielding", exc)
+        from .layouts import stamp as layouts_stamp
+
         card_key = ((target or {}).get("key"), id(inp.setdata), id(inp.bundle), id(inp.blitz), id(inp.sheets), id(inp.blitz_raw),
-                    id(inp.comp_guides))
+                    id(inp.comp_guides), layouts_stamp())  # a board the player moved (layouts.py): built again
         guard("compcard", lambda: self._cached("compcard", card_key, lambda: target_card(inp, target, cands)))
         guard("pool", lambda: self._pool(inp, held, target))
         guard("items", lambda: self._items(inp, target, hand, cands, lk, scored))
@@ -1517,6 +1519,11 @@ def card_for(inp: PanelInput, key: str, cands: list[dict[str, Any]] | None = Non
         from .compcard import utility_onto
 
         utility_onto(card, twin if twin is not None else me, lk)
+        # the board as the player moved it, when they did (layouts.py; Ray 2026-12-07): every board of the comp comes
+        # from here - 一图流, the card over the home page, the 阵容表's, the game page's and the strip's
+        from .layouts import apply_saved
+
+        card = apply_saved(card, lk)
     return card
 
 

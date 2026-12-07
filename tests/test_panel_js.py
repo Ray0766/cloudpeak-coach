@@ -399,6 +399,73 @@ def test_the_card_says_a_hero_augment_comp_without_its_augment_and_why_a_build_i
 
 
 @needs_node
+def test_a_main_tanks_build_by_his_statistics_shows_with_the_guides_and_where_the_numbers_are_from(tmp_path):
+    """Ray 2026-12-07 (主坦肯定是优先带他胜率最高的那几件装备; tanks.py, compcard._tank_part): the builds column shows the
+    comp's main tank though the guide does not list him among its first three carries; under his build a line with its
+    average placement and boards, the guide's build with its icons and numbers, and that the numbers are his over all
+    comps; the rule in the tooltip, his portrait's tooltip says it all. The guide's build being his best, or his three
+    best single items standing in, say so."""
+    def it(i, n):
+        return {"id": i, "name": n, "icon": None}
+
+    def note(same, source, rows=()):
+        return {"rank": 0, "same": same, "source": source, "scope": "all", "min_games": 500, "rule": "主坦按他自己的统计出装（规则）",
+                "build": {"items": [it("I_Crown", "冕卫"), it("I_Even", "薄暮法袍"), it("I_Sun", "日炎斗篷")], "avg": 2.96, "games": 3577,
+                          "diff": -1.2, "letter": "S", "top4": 0.71, "win": 0.2, "rows": list(rows)},
+                "was": {"items": [it("I_Crown", "冕卫"), it("I_Garg", "石像鬼石板甲"), it("I_Stead", "振奋盔甲")], "source": "blitz",
+                        "avg": 3.92, "games": 27426}}
+
+    def with_tank(t):
+        st = state()
+        cc = st["compcard"]
+        cc["carries"] = (cc["carries"] * 3)[:3] + [{"id": "E", "name": "单位E", "cost": 1, "star": 2, "alternatives": [], "metatft_builds": [],
+                                                    "items": [dict(i, core=False, improvement=None) for i in t["build"]["items"]], "tank": t}]
+        return st
+
+    singles = [{"item": it("I_Even", "薄暮法袍"), "games": 9000, "avg": 3.95}, {"item": it("I_Ion", "离子火花"), "games": 5000, "avg": 3.98},
+               {"item": it("I_Crown", "冕卫"), "games": 40000, "avg": 4.04}]
+    r = run(tmp_path, {"mid": with_tank(note(False, "build")), "same": with_tank(note(True, "build")),
+                       "items": with_tank(note(False, "items", singles))})["_states"]
+    card = r["mid"]["card"]
+    assert r["mid"]["errors"] == [], r["mid"]["errors"]
+    assert len(card["builds"]) == 4  # the first three carries and the main tank
+    (t,) = card["tank"]
+    assert t["rows"][0] == "主坦按统计均名 2.96 · 3577 局" and t["rows"][1].startswith("Blitz原配") and t["rows"][1].endswith("均名 3.92 · 27426 局")
+    assert t["icons"] == 3 and t["foot"] == "统计是单位E在所有阵容里的，不只这套"
+    assert t["title"].startswith("单位E是主坦，装备按他自己的统计：冕卫、薄暮法袍、日炎斗篷（均名 2.96 · 3577 局）；Blitz原配 冕卫、石像鬼石板甲、振奋盔甲（均名 3.92 · 27426 局）")
+    assert t["title"].endswith("主坦按他自己的统计出装（规则）")
+    assert any(f.startswith("单位E（主坦）：单位E是主坦") for f in card["build_faces"])
+    (s,) = r["same"]["card"]["tank"]
+    assert s["rows"] == ["主坦Blitz这套也是他统计最好的 · 均名 2.96 · 3577 局"] and s["icons"] == 0
+    (i,) = r["items"]["card"]["tank"]
+    assert i["rows"][0] == "主坦按单件统计薄暮法袍 3.95 · 离子火花 3.98 · 冕卫 4.04" and "没有够局数的三件套，取单件前三" in i["title"]
+
+
+@needs_node
+def test_the_items_the_comps_effect_rules_left_out_of_a_build_show_under_it_each_with_its_reason(tmp_path):
+    """Ray 2026-12-07 (这个蚂蚱是自带减魔抗的，这个阵容不需要出减法抗装备；主C是法伤，主T为什么要带薄暮; tanks.fit_comp,
+    compcard._dropped_part): under a build a line per item the rules left out, its reason; what took the place (by the
+    unit's statistics) and the rule in the tooltip, the portrait's tooltip has the lines too."""
+    st = state()
+    cc = st["compcard"]
+    c = dict(cc["carries"][0])
+    c["dropped"] = [{"item": {"id": "I_Void", "name": "虚空之杖", "icon": None}, "why": "ability",
+                     "text": "虚空之杖：玛尔扎哈的技能已有 30% 魔抗击碎，效果不叠加"},
+                    {"item": {"id": "I_Even", "name": "薄暮法袍", "icon": None}, "why": "damage",
+                     "text": "薄暮法袍：护甲击碎只对物理伤害有用，本阵容主C打魔法伤害"}]
+    c["refit"] = {"source": "build", "avg": 3.39, "games": 5032, "rule": "补位规则"}
+    c["dropped_rule"] = "功能装按阵容过滤（规则）"
+    cc["carries"] = [c] + cc["carries"][1:]
+    r = run(tmp_path, {"mid": st})["_states"]["mid"]
+    assert r["errors"] == [], r["errors"]
+    (d,) = r["card"]["dropped"]
+    assert d["rows"] == ["不带虚空之杖：玛尔扎哈的技能已有 30% 魔抗击碎，效果不叠加", "不带薄暮法袍：护甲击碎只对物理伤害有用，本阵容主C打魔法伤害"]
+    assert "空出的位置换成他带着其余几件的最好三件套（均名 3.39 · 5032 局）" in d["title"]
+    assert d["title"].endswith("功能装按阵容过滤（规则）\n补位规则")
+    assert any("不带虚空之杖：玛尔扎哈的技能已有 30% 魔抗击碎" in f for f in r["card"]["build_faces"])
+
+
+@needs_node
 def test_the_strip_shows_the_next_foe_the_carousels_kind_the_gear_lines_tags_and_a_maybe_sold_unit(tmp_path):
     """Ray 2026-11-30 (小窗没有变化啊 - he plays with the strip): the next foe in one line (view.nextfoe), the carousel's
     kind, source and what was read on it under the call, the gear line whole with its utility tag, and the "?" of a
@@ -766,6 +833,67 @@ def test_a_page_of_the_nav_opens_in_place_of_the_game_and_the_game_comes_back_wh
 
 
 @needs_node
+def test_a_unit_on_a_card_of_the_gallery_opens_its_item_tables_over_the_page(tmp_path):
+    """Ray 2026-12-07: 一图流的时候我要点开每个弈子都能直接显示他的装备胜率. A unit on a card of 一图流 (its board, 另带 and
+    the build column alike) opens the 弈子 page's own tables for it (pages.js T.unitTables, not a copy) in a layer over the
+    page: its head with its own average place (what the 名次差 is against), 装备 / 三神装 / 信息差 by kind; 信息差 says
+    its rule; Esc closes the layer and the cards stay."""
+    item = lambda iid, name, kind="completed": {"id": iid, "name": name, "kind": kind}  # noqa: E731
+    stats = {"letter": "S", "avg": 3.2, "diff": -0.9, "top4": 0.8, "win": 0.25, "pick": 0.15}
+    build = {"items": [item("I_Blade", "大剑"), item("I_Blade", "大剑"), item("I_Crown", "王冠")], **stats}
+    rare = {"items": [item("I_Crown", "王冠"), item("I_Crown", "王冠"), item("I_Blade", "大剑")], **stats, "letter": "A", "pick": 0.01}
+
+    def unit(uid):
+        return {"id": uid, "name": "单位" + uid, "cost": 1, "traits": ["阿尔法"], "role": "法系法师", "avg": 4.5, "pick": 0.1, "top4": 0.5, "win": 0.125,
+                "items": [{"item": item("I_Blade", "大剑"), **stats}], "builds": [build, rare], "gaps": [rare],
+                "rules": {"diff": "名次差 = …", "letter": "评级 …", "gap": "信息差：三件套里评级 S / A …"}}
+
+    clicks = [{"state": "none", "cls": "unit-link", "label": "open", "then": {"within": ".h-unit-layer", "text": "信息差"},
+               "more": [{"keydown": "Escape"}]}]
+    res = run(tmp_path, {"none": state(match=None, hud=None)}, home=home_data(), hash="#cards",
+              pages={"unit": {u: unit(u) for u in "ABCDEFGHIJ"}}, clicks=clicks)
+    (opened,) = res["_clicks"]
+    assert opened["found"], "no unit on 一图流's cards opens its tables"
+    page = opened["after"]["home"]
+    assert page["unit_links"] >= 3 and page["modal_open"] is False
+    lay = page["unit_layer"]
+    assert lay["title"].endswith(" · 装备胜率") and lay["title"].startswith("单位")
+    assert "平均排名4.50" in lay["head"] and "登场率10%" in lay["head"] and "1 费" in lay["head"]
+    assert lay["tabs"] == ["装备*", "三神装", "信息差"] and lay["rows"] == 1
+    gaps = opened["then"]["home"]["unit_layer"]
+    assert gaps["tabs"] == ["装备", "三神装", "信息差*"] and gaps["rows"] == 1 and any(n.startswith("信息差：") for n in gaps["notes"])
+    assert opened["more"][0]["after"]["home"]["unit_layer"] is None and opened["more"][0]["after"]["home"]["unit_links"] == page["unit_links"]
+    assert all(x["errors"] == [] for x in (opened["after"], opened["then"], opened["more"][0]["after"]))
+    assert "/api/pages/unit" in res["_fetched"]
+
+
+@needs_node
+def test_a_card_on_my_board_says_so_marks_the_units_placed_since_and_goes_back_to_the_recommended_one(tmp_path):
+    """Ray 2026-12-07: 一图流上的弈子我要可以自己挪动位置. A final board on 一图流 can be dragged on (it says how); a comp
+    whose board I moved says 我的站位 under it, marks a unit the comp gained since with 新 and names it (on its
+    recommended hex), and 恢复推荐站位 drops the save (/api/layout) and draws the card the program answers. (Of the
+    synthetic comps only beta has positions: E front, F back.)"""
+    from cloudpeak.layouts import apply
+
+    beta = comp_card("blitz:beta", coded(), blitz=blitz(), metatft=bundle())
+    assert [(u["id"], u["row"], u["col"]) for u in beta["units"] if u["row"] is not None] == [("E", 0, 0), ("F", 3, 0)]
+    mine = apply(beta, {"E": (0, 3), "Gone": (0, 0)})  # saved before the comp had F, with a unit it no longer has
+    assert mine["board"]["new"] == ["F"] and mine["board"]["cells"][0][3] == "E" and mine["board"]["cells"][3][0] == "F"
+    cards = {k: comp_card(k, coded(), blitz=blitz(), metatft=bundle()) for k in ("blitz:alpha", "blitz:gamma")}
+    clicks = [{"state": "none", "text": "恢复推荐站位", "label": "reset"}]
+    res = run(tmp_path, {"none": state(match=None, hud=None)}, home=home_data(), hash="#cards", cards={**cards, "blitz:beta": mine},
+              layout_reply={"blitz:beta": beta}, clicks=clicks)
+    page = res["_states"]["none"]["home"]
+    assert page["boards_mine"] == ["我的站位新进阵容：单位F（放在推荐位置）恢复推荐站位"] and page["fresh"] == ["F:新"]
+    assert page["can_drag"] == 1 and res["_states"]["none"]["errors"] == []
+    (reset,) = res["_clicks"]
+    assert reset["found"] and reset["posts"] == [{"url": "/api/layout", "body": {"key": "blitz:beta", "reset": True}}]
+    after = reset["after"]["home"]
+    assert after["boards_mine"] == ["按住弈子拖到别的格子可调整站位"] and after["fresh"] == [] and after["can_drag"] == 1
+    assert reset["after"]["errors"] == []
+
+
+@needs_node
 def test_a_stalled_capture_loop_greys_the_advice_on_both_pages(tmp_path):
     """The stream still pings while the capture loop hangs: capture.tick_at (live's last round) tells. The full view
     says it in one line over the columns, the game page's and the offer page's alike, with since when."""
@@ -1032,17 +1160,25 @@ def test_the_pages_expect_the_api_number_the_server_says():
 
 
 @needs_node
-def test_the_card_names_the_main_carrys_radiant_item_the_emblem_it_needs_and_the_units_to_unlock(tmp_path):
-    """The comp card: under the main carry's build a 光装 row (the item; how much better and over how many games in its
-    tooltip; none when the server has none); 转职 (the emblem Blitz counts among the win conditions, 给 its holder,
+def test_the_card_names_the_comps_radiant_picks_the_emblem_it_needs_and_the_units_to_unlock(tmp_path):
+    """The comp card: under the builds 光装推荐 (Ray 2026-12-07: 谁带光明装胜率最高; pages.radiant_picks): a table of the
+    units that gain most from a radiant item and their best ones - the unit once, the item, 名次差 (the sort, said in the
+    head), 登顶率, 前四率, 局数; the rule in its tooltip, each item's numbers in words in its own; none when the server has
+    none); 转职 (the emblem Blitz counts among the win conditions, 给 its holder,
     Blitz's difference and how common it is, a plain note on that difference, TFT Academy's sentences as written; on the
     target's card in a game where I stand: 手里有 / 能合 / 这套缺转职); 要解锁 (each unit's condition and the data's level as
     the data says it, the authors' sentences; without the condition, how to get it). In a game the left column's 要解锁
     holds the units not had yet, after 装备 and before 羁绊天梯."""
     st = state()
     cc = st["compcard"]
-    cc["carries"][0]["specials"] = {"radiant": {"item": {"id": "I_RadiantBlade", "name": "光明大剑", "kind": "radiant"}, "diff": -0.42, "letter": "A", "games": 321},
-                                    "artifact": None}
+    blade = {"id": "I_RadiantBlade", "name": "光明版大剑", "kind": "radiant"}
+    bow = {"id": "I_RadiantBow", "name": "光明版弓", "kind": "radiant"}
+    cc["radiant"] = {"units": [{"id": "F", "name": "单位F", "cost": 2, "items": [
+                         {"item": blade, "diff": -0.82, "letter": "S", "games": 3030, "avg": 3.61, "top4": 0.702, "win": 0.127},
+                         {"item": bow, "diff": -0.41, "letter": "A", "games": 1340, "avg": 3.9, "top4": 0.65, "win": 0.2}]},
+                               {"id": "E", "name": "单位E", "cost": 1, "items": [
+                         {"item": bow, "diff": -0.2, "letter": "B", "games": 812, "avg": 4.1, "top4": 0.6, "win": None}]}],
+                     "min_games": 500, "rule": "光明装推荐：按名次差排序"}
     cc["emblems_needed"] = [{"item": "T_Beta_Emblem", "name": "贝塔纹章", "trait": "Beta", "trait_name": "贝塔", "holder": {"id": "F", "name": "单位F"},
                              "better": 0.61, "pick_rate": 0.234}]
     cc["emblem_tips"] = ["Play 6 Beta only with emblem."]
@@ -1063,7 +1199,13 @@ def test_the_card_names_the_main_carrys_radiant_item_the_emblem_it_needs_and_the
     r = run(tmp_path, {"mid": st, "held": held, "pan": pan, "off": off, "plain": state()})["_states"]
     card = r["mid"]["card"]
     assert r["mid"]["errors"] == []
-    assert card["special"] == {"text": "光装光明大剑", "title": "光明大剑：这个英雄带它时平均名次好 0.42 名（321 局）", "n": 1}
+    sp = card["special"]
+    assert sp["head"] == "光装推荐按名次差排" and sp["title"] == "光明装推荐：按名次差排序" and sp["n"] == 1
+    assert sp["rows"] == [["", "光明装", "名次差", "登顶率", "前四率", "局数"],
+                          ["单位F单位F", "光明版大剑大剑", "-0.82", "12.7%", "70.2%", "3030"],  # (no icons here: the name stands in)
+                          ["", "光明版弓弓", "-0.41", "20%", "65%", "1340"],  # the unit once, on its first item's row
+                          ["单位E单位E", "光明版弓弓", "-0.20", "—", "60%", "812"]]  # a rate the data lacks: —
+    assert sp["tips"][0] == "单位F 带 光明版大剑：名次差 -0.82（带它的局比这个弈子不带它的局好 0.82 名），评级 S，登顶率 12.7%，前四率 70.2%，平均第 3.61 名，3030 局"
     assert card["emblem"] == ["Blitz：带上平均名次好 0.61 名（出现在 23% 的这套棋盘）", "这个差距有一部分是因为装备多的棋盘本来就在赢",
                               "TFT Academy 攻略原文：Play 6 Beta only with emblem.", "贝塔纹章给单位F单位F这套缺转职"]
     assert [s["text"] for s in card["emblem_status"]] == ["这套缺转职"] and "st-warn" in card["emblem_status"][0]["cls"]

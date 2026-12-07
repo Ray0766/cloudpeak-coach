@@ -72,6 +72,16 @@ async function showCard(key, name, lock) {
   redraw();
 }
 
+// a board moved on the home page (home.js putBoard, card.js layoutSaved): the cards fetched here are fetched again when next
+// shown, the one in the card's place takes the new board; the target's own card comes with the next state
+(T.layoutHooks = T.layoutHooks || []).push((card) => {
+  Object.keys(altCards).forEach((k) => { if (altCards[k] && altCards[k].key === card.key) delete altCards[k]; });
+  if (cardView && cardView.card && cardView.card.key === card.key) {
+    cardView = Object.assign({}, cardView, { card: Object.assign({}, cardView.card, { board: card.board, units: card.units, lineups: card.lineups, level_ups: card.level_ups }) });
+  }
+  memo.page = null;
+});
+
 async function altCard(key) {
   if (!key || key in altCards) return;
   altCards[key] = null;
