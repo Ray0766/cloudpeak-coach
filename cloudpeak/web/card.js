@@ -1203,6 +1203,49 @@ function copyButton(card) {
   return [b, status];
 }
 
+// a 合奏 comp's card (source "collab", cloudpeak/collab.py): the group's op.gg numbers and their date, why 3 or 5 合奏, and
+// which units are the group's, op.gg's Often added and the fill
+function collabLines(card) {
+  const c = card.collab;
+  if (!c) return null;
+  const bits = [c.label];
+  if (isNum(c.avg)) bits.push('均名 ' + c.avg.toFixed(2));
+  if (isNum(c.top4)) bits.push('前四 ' + Math.round(c.top4 * 100) + '%');
+  if (isNum(c.boards)) bits.push(c.boards + ' 局');
+  const date = c.date ? String(c.date).slice(0, 10) : '';
+  bits.push(c.source === 'op.gg' ? 'op.gg ' + date + (c.patch ? '（' + c.patch + '）' : '') : '程序自带的名单，没有 op.gg 统计');
+  const box = el('div', 'cc-sub collab-sub');
+  const head = para('合奏数据：' + bits.join(' · '), 'sub-line collab-head');
+  if (c.thin) head.appendChild(chip('样本少', 'orange', '少于 ' + c.thin_boards + ' 局：均名误差大'));
+  box.appendChild(head);
+  if (c.why) box.appendChild(para(c.why, 'sub-line soft'));
+  if (c.jazz) jazzLines(c.jazz).forEach((x) => box.appendChild(x));
+  const names = (rows) => (rows || []).filter((u) => u.on !== false).map((u) => u.name).join('、');
+  const parts = ['合奏：' + names(c.group)];
+  if ((c.often || []).some((u) => u.on)) parts.push('op.gg 常带：' + names(c.often));
+  const jazz = (card.units || []).filter((u) => u.why === 'jazz');
+  if (jazz.length) parts.push('爵士乐：' + names(jazz));
+  if ((c.fill || []).length) parts.push((c.jazz ? '按羁绊补：' : '按羁绊和弈子统计补：') + names(c.fill));
+  box.appendChild(para(parts.join(' · '), 'sub-line soft'));
+  return box;
+}
+
+// a 合奏 group's 爵士乐 board (collab.jazz_plan; Ray 2026-12-07: 有转职的时候应该搭配爵士乐尽可能开更多的羁绊): how many traits
+// it opens and 爵士乐's bonus, first or not by the statistics, the emblems' holders and 娑娜's band, why
+function jazzLines(j) {
+  const bits = ['开 ' + j.active + ' 个羁绊', '爵士乐 ' + j.count + ' 个' + (j.tier ? '（' + j.tier + ' 档）' : '')];
+  if (isNum(j.hp)) bits.push('生命值 +' + j.hp + '%', '伤害增幅 +' + j.amp + '%');
+  const head = para('爵士乐多羁绊：' + bits.join(' · '), 'sub-line collab-head');
+  head.appendChild(j.first ? chip('首推', 'green', j.rank) : chip('不是首推', 'orange', j.rank));
+  const where = (j.emblems || []).map((e) => e.name + '纹章给' + e.unit_name);
+  if (j.band) where.push('娑娜客串' + j.band.name);
+  const out = [head, para(j.why, 'sub-line soft')];
+  if (where.length) out.push(para(where.join(' · '), 'sub-line soft'));
+  out.push(para(j.rank, 'sub-line soft'));
+  out.push(para('开的羁绊：' + (j.traits || []).map((x) => x.name + ' ' + x.count).join('、'), 'sub-line soft'));
+  return out;
+}
+
 function cardHead(card, ctx) {
   const head = el('div', 'cc-head');
   const chips = el('div', 'cc-chips');
@@ -1228,7 +1271,8 @@ function cardHead(card, ctx) {
       acts.appendChild(btn(ctx.backLabel || '回到目标', 'ghost', a.back, ctx.backLabel ? '回到推荐的三套阵容' : '显示当前目标阵容的卡'));
       // the key the plan takes (a comp picked in the comps table may name its card by another key than its lock)
       const lockKey = ctx.alt.lock || ctx.alt.key;
-      if (ctx.alt.key) acts.appendChild(btn(ctx.inGame ? '锁定这套' : '置顶', 'solid', () => (ctx.inGame ? a.lock(lockKey) : a.pin(lockKey)),
+      // a 合奏 comp (collab:<n>) is no comp of the sources the target follows: it has no lock or pin
+      if (ctx.alt.key && !/^collab:/.test(ctx.alt.key)) acts.appendChild(btn(ctx.inGame ? '锁定这套' : '置顶', 'solid', () => (ctx.inGame ? a.lock(lockKey) : a.pin(lockKey)),
         ctx.inGame ? '本局固定为目标，直到你解锁或下一局开始；赛前置顶不变' : '加入赛前置顶'));
     } else if (t && t.pinned && t.lock === 'game') {
       acts.appendChild(btn('解锁', '', () => a.unpin(t), '解锁后按第一套置顶，没有就按分数建议'));
@@ -1352,6 +1396,8 @@ function renderCard(ctx, card) {
   wrap.appendChild(cardHead(card, ctx));
   const needs = needsHeroLine(card);
   if (needs) wrap.appendChild(needs);
+  const co = collabLines(card);
+  if (co) wrap.appendChild(co);
   if (ctx.live && !ctx.alt) {
     const sub = cardSub(ctx);
     if (sub) wrap.appendChild(sub);

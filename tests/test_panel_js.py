@@ -1126,7 +1126,8 @@ def test_only_the_cards_head_the_alternatives_and_the_pick_of_three_lock_a_comp_
     # the card's own rows (the line about the target, the emblems) open no other card, but for 同一套的其他配法 (2026-11-30,
     # Ray: 一样的阵容只保留一个 - the copies merged into one entry open from it): card.js variantRows calls the ctx's
     # seeVariant, which the game page's cardArea sets to actions.show
-    assert where.get("actions.show(", set()) == {"app.js:cardArea"}
+    # and the 合奏 block (2026-12-07, round 34) opens the card of this game's 合奏 group (看合奏阵容卡)
+    assert where.get("actions.show(", set()) == {"app.js:cardArea", "app.js:collabPanel"}
     page = "".join((web / n).read_text(encoding="utf-8") for n in ("app.js", "card.js", "strip.js", "comptable.js"))
     assert "总第" not in page and "分数比目标高" not in page
 

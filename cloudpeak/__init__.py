@@ -18,4 +18,4 @@ on the tool's own window and change the tool's own plan), read the game's memory
 client, or evade anti-cheat. Apart from a coach question it uploads nothing.
 """
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"

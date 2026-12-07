@@ -133,12 +133,12 @@ def _writes_nothing_in_the_checkout(request):
 
 @pytest.fixture(autouse=True)
 def _no_background_refresh(monkeypatch):
-    """A monitor built from the defaults starts none of its refresh threads (MetaTFT, Blitz, TFT Academy:
+    """A monitor built from the defaults starts none of its refresh threads (MetaTFT, Blitz, TFT Academy, op.gg's 合奏:
     refresh_hours 0 = off), so stepping it reaches for no site. A test of a refresh turns its own on in the
     monitor's cfg and injects the fetch."""
     from cloudpeak.config import DEFAULTS
 
-    for source in ("ext", "blitz", "sheets"):
+    for source in ("ext", "blitz", "sheets", "collab"):
         monkeypatch.setitem(DEFAULTS[source], "refresh_hours", 0)
 
 

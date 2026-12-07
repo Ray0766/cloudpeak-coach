@@ -8,6 +8,7 @@ What is in it, and nothing else:
     ext/academy/<set>/{augments,comps}.yaml    TFT Academy's lists, and ext/academy/state-<set>.json
     ext/metatft/<name>.json                    MetaTFT's documents for the channel's queue, and bundle-<set>.json
     ext/blitz/{bundle,raw}-<set>.json          Blitz's comps
+    ext/opgg/collab-<set>.json                 op.gg's 合奏 groups and their numbers (cloudpeak.collab)
     ext/icons/index.json, ext/icons/<kind>/<id>.png
     ext_stats.json                             MetaTFT's rows of the statistics database (stats.db: ext_stats)
     cloudpeak-pack.json                        what the pack is: format, set, channel, when, each file's time
@@ -74,6 +75,7 @@ def allowed(name: str, set_key: str, channel: str) -> bool:
         rf"ext/metatft/{_NAME}-{q}(-{_NAME})?\.json",
         rf"ext/metatft/bundle-{k}\.json",
         rf"ext/blitz/(bundle|raw)-{k}\.json",
+        rf"ext/opgg/collab-{k}\.json",
         r"ext/icons/index\.json",
         rf"ext/icons/[a-z_]+/{_NAME}\.png",
     )) and ".." not in name
@@ -81,7 +83,7 @@ def allowed(name: str, set_key: str, channel: str) -> bool:
 
 def pack_files(set_key: str, channel: str, data_dir: Path = DATA_DIR) -> list[str]:
     """The names of this data folder's files that go into a pack, sorted."""
-    roots = [f"sets/{set_key}", f"ext/academy/{set_key}", "ext/academy", "ext/metatft", "ext/blitz", "ext/icons"]
+    roots = [f"sets/{set_key}", f"ext/academy/{set_key}", "ext/academy", "ext/metatft", "ext/blitz", "ext/opgg", "ext/icons"]
     names: set[str] = set()
     for root in roots:
         base = data_dir / root

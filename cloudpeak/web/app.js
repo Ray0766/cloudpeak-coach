@@ -410,6 +410,123 @@ function unlockPanel() {
   return p;
 }
 
+// ------------------------------------------------------------ 合奏 (cloudpeak/collab.py; Ray 2026-12-07)
+
+// the 合奏 groups and the picker's units (GET /api/collab), fetched again when the block's list changes (its source / date)
+let collabList = null;           // {stamp, data} | {stamp, loading}
+let collabAll = false;           // every group in the list, not only the first COLLAB_ROWS candidates
+const COLLAB_ROWS = 6;           // candidate groups listed before 展开全部 (decorative)
+
+function loadCollab(cb) {
+  const stamp = (cb.source || '') + '|' + (cb.updated || '') + '|' + (cb.count || 0);
+  if (collabList && collabList.stamp === stamp) return collabList.data || null;
+  collabList = { stamp, loading: true };
+  fetch('/api/collab').then((r) => (r.ok ? r.json() : null)).then((data) => {
+    if (collabList && collabList.stamp === stamp) { collabList = { stamp, data }; redraw(); }
+  }).catch(() => { if (collabList && collabList.stamp === stamp) collabList = { stamp, data: null }; });
+  return null;
+}
+
+// a pick (POST /api/collab): the block on the page takes it at once, the state's next publish confirms it
+function postCollab(body) {
+  const cb = (T.state || {}).collab;
+  if (cb && Array.isArray(body.units)) cb.seen = body.units.slice();
+  redraw();
+  fetch('/api/collab', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then((r) => r.json().catch(() => ({}))).then((data) => {
+      if (data && data.collab && T.state && T.state.collab) { Object.assign(T.state.collab, data.collab); redraw(); }
+    }).catch(() => {});
+}
+
+function collabNums(v, label) {
+  if (!v || !isNum(v.avg)) return label + ' 没有统计';
+  return label + ' 均名 ' + v.avg.toFixed(2) + (isNum(v.top4) ? ' · 前四 ' + Math.round(v.top4 * 100) + '%' : '') + (isNum(v.boards) ? ' · ' + v.boards + ' 局' : '');
+}
+
+function collabFaces(g, size) {
+  const row = el('span', 'collab-faces');
+  (g.units || []).forEach((u) => row.appendChild(face(u.id, u.name, { size: size || 24, cost: u.cost })));
+  (g.holders || []).forEach((u) => row.appendChild(face(u.id, u.name, { size: size || 24, cost: u.cost, cls: 'collab-holder', title: u.name + '（每组都算）' })));
+  return row;
+}
+
+// one group in the picker's list: its number, its units, its 3 合奏 numbers; a click chooses it
+function collabRow(g) {
+  const r = el('button', 'collab-row');
+  r.type = 'button';
+  const t1 = (g.views || {}).tier1;
+  add(r, el('span', 'collab-no', '#' + g.no), collabFaces(g, 20), el('span', 'collab-avg soft', t1 && isNum(t1.avg) ? t1.avg.toFixed(2) : '—'));
+  r.title = '#' + g.no + ' ' + g.name + '\n' + collabNums(t1, '3 合奏') + '\n' + collabNums((g.views || {}).tier2, '5 合奏') + '\n点一下定为这局的合奏组';
+  r.addEventListener('click', () => postCollab({ group: g.no }));
+  return r;
+}
+
+// 合奏: this game's group. Not chosen: the 合奏 units to click as they show up in the shop (the groups narrow; one left is
+// chosen), the groups left (a click chooses one), or every group. Chosen: its units, op.gg's numbers, its comp's card (看卡)
+function collabPanel(st) {
+  const cb = st.collab;
+  if (!cb || !cb.available) return null;
+  const g = cb.group;
+  if (g) {
+    const pick = g.pick || {};
+    const v = (g.views || {})[pick.view] || (g.views || {}).tier1;
+    const p = panel('collab', '合奏', ref('#' + g.no + ' · ' + (pick.label || '3 合奏') + (v && isNum(v.avg) ? ' · 均名 ' + v.avg.toFixed(2) : '')));
+    add(p.body, add(el('div', 'collab-chosen'), collabFaces(g, 28)));
+    const nums = para(collabNums(v, pick.label || '3 合奏'), 'collab-nums');
+    if (pick.thin) nums.appendChild(chip('样本少', 'orange', '这组的局数少，均名误差大'));
+    p.body.appendChild(nums);
+    if (cb.auto) p.body.appendChild(para('按你点的弈子只剩这一组，已自动定下', 'soft collab-note'));
+    const jz = cb.jazz;  // with 转职 emblems in hand: the 爵士乐 board (Ray 2026-12-07)
+    if (jz) {
+      p.body.appendChild(para('手上的纹章：' + (jz.emblems || []).map((s) => s.map((x) => x.name).join(' / ') + '纹章' + (s.length > 1 ? '（能合，选一个）' : '')).join('、'),
+        'soft collab-note'));
+    }
+    const acts = add(el('div', 'collab-acts'),
+      btn('看合奏阵容卡', 'solid', () => actions.show(cb.key, '合奏 #' + g.no), '娑娜和这组合奏弈子，按 op.gg 的数字补到 9 人口'));
+    if (jz) acts.appendChild(btn('看爵士乐多羁绊卡', 'solid', () => actions.show(jz.key, '合奏 #' + g.no + ' · 爵士乐'),
+      '带上爵士乐和手上的纹章，9 人口尽量多开羁绊；卡上写首推还是不是'));
+    acts.appendChild(btn('换一组', '', () => { collabAll = false; postCollab({ clear: true }); }, '清掉这局选的合奏组，重新点'));
+    p.body.appendChild(acts);
+    return p;
+  }
+  const data = loadCollab(cb);
+  const seen = new Set(cb.seen || []);
+  const left = cb.candidates || [];
+  const p = panel('collab', '合奏', ref(seen.size ? '剩 ' + left.length + ' 组' : '点这局商店里带合奏标记的弈子'));
+  if (!data) {
+    p.body.appendChild(para(collabList && collabList.loading ? '读取合奏名单…' : '没读到合奏名单', 'soft'));
+    return p;
+  }
+  const units = el('div', 'collab-pick');
+  (data.units || []).forEach((u) => {
+    const b = el('button', 'collab-unit' + (seen.has(u.id) ? ' on' : ''));
+    b.type = 'button';
+    b.title = u.name + (seen.has(u.id) ? '（已点，再点取消）' : '：这局看到它带合奏就点');
+    b.appendChild(face(u.id, u.name, { size: 24, cost: u.cost }));
+    b.addEventListener('click', () => {
+      const next = new Set(seen);
+      if (next.has(u.id)) next.delete(u.id); else next.add(u.id);
+      postCollab({ units: Array.from(next) });
+    });
+    units.appendChild(b);
+  });
+  p.body.appendChild(units);
+  const groups = (data.groups || []).filter((x) => left.includes(x.no));
+  const shown = collabAll ? groups : groups.slice(0, COLLAB_ROWS);
+  const list = el('div', 'collab-list');
+  shown.forEach((x) => list.appendChild(collabRow(x)));
+  if (!groups.length) list.appendChild(para('没有一组同时有这些弈子：点错了的再点一下取消', 'warn-t'));
+  p.body.appendChild(list);
+  const foot = el('div', 'collab-acts');
+  if (groups.length > shown.length) foot.appendChild(btn('展开全部 ' + groups.length + ' 组', 'ghost', () => { collabAll = true; redraw(); }));
+  else if (collabAll && groups.length > COLLAB_ROWS) foot.appendChild(btn('收起', 'ghost', () => { collabAll = false; redraw(); }));
+  if (seen.size) foot.appendChild(btn('清空', 'ghost', () => postCollab({ clear: true })));
+  const src = data.source === 'op.gg' ? 'op.gg ' + String(data.updated || '').slice(0, 10) + (data.patch ? '（' + data.patch + '）' : '') : '程序自带的名单（没有 op.gg 的统计）';
+  foot.appendChild(el('span', 'soft collab-src', src));
+  p.body.appendChild(foot);
+  return p;
+}
+
 // 纹章: my emblems (view.craft.emblems; card.js craftRows): where each is, what it opens in the target, or the
 // alternative that plays it (text)
 function emblemPanel() {
@@ -1080,8 +1197,8 @@ function fitCol(col, steps) {
 }
 
 // 现在做什么 (the left column): the carousel / armory pick and the call on top (never folded), then the blocks of the
-// moment - the shop (planning and combat), D 到哪停, 装备, 要解锁, 羁绊天梯, 纹章, the spatula / frying pan, 上场 - each
-// drawn only when it has something to say; the one-screen fold takes them from the bottom up (上场 first, the shop
+// moment - the shop (planning and combat), D 到哪停, 装备, 要解锁, 羁绊天梯, 纹章, the spatula / frying pan, 上场, 合奏 - each
+// drawn only when it has something to say; the one-screen fold takes them from the bottom up (合奏 first, the shop
 // last; 要解锁 before 装备). 羁绊天梯 sits above 纹章: it is there only with its augment, and then it says which comps the
 // augment wants
 function leftColumn(st, phase) {
@@ -1096,7 +1213,7 @@ function leftColumn(st, phase) {
   // multi-round unlock conditions and trait ladder reference below so urgent moves never fold away first.
   rest.push(stopPanel(), gearPanel(), fieldPanel(st), emblemPanel());
   craftPanels().forEach((p) => rest.push(p));
-  rest.push(unlockPanel(), ladderPanel());
+  rest.push(unlockPanel(), ladderPanel(), collabPanel(st));
   const list = rest.filter(Boolean);
   add(col, top.filter(Boolean), list);
   const fold = (p) => (p.capSteps || []).concat([() => foldSection(p)]);

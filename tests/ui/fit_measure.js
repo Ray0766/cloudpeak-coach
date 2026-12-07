@@ -71,6 +71,16 @@ const tablePick = {
     if (!t) return false; t.click(); return true; })()`,
   ready: `!document.querySelector('.ct-ov.open') && !!document.querySelector('.ccard .cc-head .acts button, .col .block-error')`,
 };
+// 合奏 (app.js collabPanel): the chosen group's 看合奏阵容卡: its comp's card in the card's place, with the group's op.gg line
+const collabCard = {
+  run: `(() => { const b = document.querySelector('section[data-name="collab"] .collab-acts .btn.solid'); if (!b) return false; b.click(); return true; })()`,
+  ready: `!!document.querySelector('.ccard.view-alt .collab-sub, .col .block-error')`,
+};
+// and its 看爵士乐多羁绊卡 (with emblems to make on the bench): the 爵士乐 board's card, with its 爵士乐 lines
+const collabJazz = {
+  run: `(() => { const b = document.querySelectorAll('section[data-name="collab"] .collab-acts .btn.solid')[1]; if (!b) return false; b.click(); return true; })()`,
+  ready: `!!document.querySelector('.ccard.view-alt .collab-sub, .col .block-error')`,
+};
 // a unit on 一图流's cards (card.js unitLink): its item tables in the layer over the page (home.js drawUnit, pages.js
 // T.unitTables), on one of their tabs (装备 / 三神装 / 信息差)
 function unitTab(tab) {
@@ -126,6 +136,8 @@ const ACTS = {
     ready: `!!document.querySelector('.h-rank-detail .cc-board.early, .h-rank-detail .block-error') || (!!document.querySelector('.h-rank-detail .ccard') && !document.querySelector('.h-rank-detail .cc-switch'))` },
   table: tableAct,  // every comp's portrait, by tier; the layer's body scrolls
   'table-pick': tablePick,
+  'collab-card': collabCard,  // the chosen 合奏 group's comp card in the card's place
+  'collab-jazz': collabJazz,  // its 爵士乐 board's card (emblems in hand)
   'comp-units': compTab('units'), 'comp-items': compTab('items'), 'comp-trios': compTab('trios'), 'comp-variants': compTab('variants'),
   'drag-unit': dragAct,
   'unit-items': unitTab('items'), 'unit-builds': unitTab('builds'), 'unit-gaps': unitTab('gaps'),

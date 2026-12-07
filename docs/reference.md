@@ -10,12 +10,13 @@
 
 | 命令 | 做什么 | 本轮 |
 |---|---|---|
-| `setup [--set N] [--channel pbe\|latest] [--force]` | 取齐数据：下面五条依次做一遍，某一步失败不影响后面的，退出码 1 并给出单独重试的命令。`setup.bat` 最后一步就是它 | 运行过 |
+| `setup [--set N] [--channel pbe\|latest] [--force]` | 取齐数据：下面六条依次做一遍，某一步失败不影响后面的，退出码 1 并给出单独重试的命令。`setup.bat` 最后一步就是它 | 运行过 |
 | `setup --check-channel` | 只问 MetaTFT 排位队列和 PBE 队列现在各是第几赛季，说现在的通道对不对；不取数据、不写文件 | 运行过 |
 | `sync` | 赛季静态数据（名字、费用、羁绊、装备、海克斯），也补上装备的标签和关联羁绊 | 运行过 |
 | `sheets import` / `check` / `init` | 导入 TFT Academy 专家榜单到 `data/ext/academy/<赛季>/` / 校验笔记 / 生成手写笔记的骨架 | import、check 运行过；init 没有 |
 | `stats [--sync] [--force] [--unit 棋子]` | 统计库：`--sync` 同步 MetaTFT 统计；`--unit` 查某个棋子的出装（按相对该棋子基线的增益分组排序） | 运行过 |
 | `blitz [--top N]` | 下载 Blitz 阵容数据（升级节奏、各级搜牌金币、成型条件） | 运行过 |
+| `collab` | 下载 op.gg 的合奏统计（40 组合奏各自 3 / 5 合奏的局数和名次、常带的弈子），和随程序带的名单对一遍，见下面「合奏」 | 运行过（2026-12-07，40 组，和自带名单一致） |
 | `icons sync` | 屏幕识别用的装备 / 海克斯 / 军械库图标、读金币和对手标记用的 2 个界面图标（`hud/coins.png`、`hud/swords.png`），和面板用的英雄头像，约 650 个文件、17 MB，6 个连接并行；已有的不重下，没下全时退出码 1 | 运行过 |
 | `live [--host H] [--port P] [--no-browser]` | 监测和面板；`start-panel.bat` 运行的就是它 | 运行过（没开游戏；`--host 0.0.0.0` 没有） |
 | `strip open [--seconds N]` / `strip close` | 手动开游戏条（面板要已在运行；`start-strip.bat` = `strip open`）/ 关掉本局的游戏条 | 运行过（对着演示） |
@@ -151,6 +152,17 @@ README 说了它显示什么、三个按钮和限制。这里是其余的。
 
 `/review` 赛后对账（任何窗口宽度都不截断；曲线图至少按 560 宽画、坐标字不小于 12px，表格至少 600 宽，窄屏上它们在自己的框里左右滑）：每局 8 个人的血量和强度曲线、终局 8 个棋盘、决策点（建议 vs 你实际做的，不一致的标“建议对 / 我对 / 说不清”）、我 vs 大盘，以及 **AI 教练**：选一局、提问，把这局匿名化的数据发给 Claude（用机器级环境变量 `Thesis_ANTHROPIC_API_KEY`，按次计费；没有密钥时直接显示中文原因）。
 
+## 合奏（2026-12-07）
+
+Ray：「我想要一个根据每局的合奏定制一套合奏阵容的推荐合奏阵容」。第 19 赛季的【合奏】羁绊（`DA_Collab19`，带它的是娑娜）每局从 40 组固定的五人组合里随机给一组。
+
+- **名单**：随程序带一份 `cloudpeak/data/collab_groups_19.json`，40 组，编号 #1–#40 是 jcc.datatft.com/tracker/s19「选择合奏」的顺序，每组记着 op.gg 的组编号（roster）。2026-12-07 对过两份：datatft 40 组、op.gg 40 组，全部对上。面板用 op.gg 拉回来的名单，拉不到时用自带的；两份对不上时 `collab` 命令和 setup 那一步列出 op.gg 少了 / 多了哪些组（`check` 字段也存进缓存）。
+- **op.gg 合奏统计**（`cloudpeak/collab.py`，命令 `collab`，setup 第 5 步）：读 op.gg/tft/collab 页面里 Next.js 的数据块（不带 cookie 和令牌），每组的 3 合奏（场上 3–4 个合奏弈子）、5 合奏（5 个以上）的局数、平均名次、前四率、登顶率，每个合奏弈子在这组棋盘里的上场率，娑娜的上场率，以及 Often added（这组棋盘里常带的别的弈子）。缓存 `data/ext/opgg/collab-<赛季>.json`（在数据包白名单里）；面板运行时每 6 小时刷新一次（`config` 的 `collab.refresh_hours`），失败按 Blitz 那样退避，保留上一次的。页面认不出——没有数据块、不是这个赛季、有赛季数据里没有的弈子、没有局数、一组都没有——都报错，不给空结果。
+- **局内认组**：全屏版左栏最下面的「合奏」块。点这局看到的合奏弈子（头像按费用排），候选缩到含这些弈子的组；只剩一组就自动定下（标「自动」；再点一个弈子让它不再唯一时撤掉），也可以在候选里直接选一组，「清空」重来。选中的组只对这一局有效，新的一局清空（`collab.Choice`，接口 `GET` / `POST /api/collab`）。不从屏幕自动认：现有识别只读商店的名字，存下来的截图里也没见到合奏字样。一屏的尺寸下还没选定组时这块默认收起（标题行写「剩 N 组 · 点开」），它最先收起。
+- **合奏阵容卡**（`compcard._collab_card`，key `collab:<编号>`，块里的「看合奏阵容卡」打开，样式同其他阵容卡）：核心 = 娑娜 + 这组在 op.gg 棋盘里上场率最高的几个合奏弈子。3 合奏还是 5 合奏按 op.gg 这组的数字定：5 合奏的均名要比 3 合奏好出两倍误差（每局名次的标准差按 2.3 算，误差 = 2.3 / √局数）才上 5 合奏，否则 3 合奏（2026-12-07 的数据 40 组都是 3 合奏）；选的那档不到 200 局标「样本少」。剩下的位置先放 Often added 里上场率 ≥ 20% 的，再按羁绊增益加弈子统计的平均排名补到 9 人口。主C 是带满三件装备的局数占比最高的两个非坦克（MetaTFT，不含娑娜），主坦和出装走现有规则（`tanks.fit_comp`、效果过滤、物理主C 带轻语）。卡上写这组的平均名次、前四率、局数、op.gg 统计日期和版本，以及为什么选 3 / 5 合奏；没有 op.gg 数字时写明按自带名单拼。这张卡不能锁定或置顶，也不进「备选」的打分。
+- **爵士乐多羁绊卡**（2026-12-07，Ray：「有转职的时候应该搭配爵士乐尽可能开更多的羁绊」；`collab.jazz_plan`，key `collab:<编号>:jazz:<纹章>+<纹章>`，块里的「看爵士乐多羁绊卡」打开）：手上有转职纹章（`comps` 读到的持有的纹章，和金铲铲 / 金锅锅能合的纹章，一把铲子能合几种就算一个「选一个」的位置，`collab.emblem_slots`）、选定了组时才有。核心同上（娑娜 + 这组的合奏弈子），再从商店里的弈子（不含这组别的合奏弈子、要解锁的弈子）补到 9 人口，场上至少 2 个爵士乐（弈子和爵士乐纹章都算），按这几样尽量多开羁绊：每个纹章放给一个没有这个羁绊、还没拿纹章的弈子（先给非主C、便宜的，娑娜最后）；娑娜客串的乐队（她在单位名单里的那几支：心之钢、离子火花、K/DA、五杀乐队、真实伤害）选能多开一个的那支；合奏 3 / 5 档也算。只算有档位、不止一个弈子的羁绊（唯一羁绊不算），K/DA 按星算（1–3 费按 2 星、4 费以上按 1 星，同 datatft）。搜法：逐个加人的束搜索（每步留 120 套，`JAZZ_BEAM`），纹章的选法最多试 8 种，最好的 3 套再逐个换人（一换一、二换二）爬到不能再多开为止（最多 6 轮，`JAZZ_SWAPS`）；同样多时爵士乐加成大的先，再按统计。**多开羁绊只是出候选的方向，排先后按统计**：9 个弈子（不算娑娜）各自在 MetaTFT 的平均名次取平均，这套比原来那张合奏阵容卡差不到 0.1 名（`JAZZ_TIE`）标「首推」，差得更多标「不是首推」，照样列出。卡上写开了几个羁绊（原来那套开几个）、爵士乐几个、几档、每个激活的羁绊给全队多少生命值 / 伤害增幅（从爵士乐的说明里读）和合计、纹章给谁、娑娜客串哪支、为什么是 / 不是首推。没有纹章时只有原来那张卡。
+- **对现有推荐的影响**：选定了组以后，某套阵容含这组的至少 3 个弈子（娑娜算在内）时加 `comps.W_COLLAB`（= 海克斯羁绊那一项的权重，1/8），至少 5 个时加两倍；理由写「这局的合奏组有它的 N 个弈子（…），能开 3 / 5 合奏」。
+
 ## 截图方式（2026-11-28 改写）
 
 `config.yaml` 的 `capture.method`（`cloudpeak/capture.py`）：
@@ -218,13 +230,14 @@ AI 教练要另装（`.venv\Scripts\python.exe -m pip install -r requirements-co
 
 ## 单独取某一样数据（2026-11-27 改写）
 
-`setup` 依次做的五件事，都可以单独运行（加 `--set N`；`sync` 和 `icons sync` 还可以加 `--channel`）：
+`setup` 依次做的六件事，都可以单独运行（加 `--set N`；`sync` 和 `icons sync` 还可以加 `--channel`）：
 
 ```powershell
 .\.venv\Scripts\python.exe -m cloudpeak sync
 .\.venv\Scripts\python.exe -m cloudpeak sheets import
 .\.venv\Scripts\python.exe -m cloudpeak stats --sync
 .\.venv\Scripts\python.exe -m cloudpeak blitz
+.\.venv\Scripts\python.exe -m cloudpeak collab
 .\.venv\Scripts\python.exe -m cloudpeak icons sync
 ```
 
@@ -232,7 +245,7 @@ AI 教练要另装（`.venv\Scripts\python.exe -m pip install -r requirements-co
 - `sheets import` 把榜单写到 `data/ext/academy/<赛季>/`（不进 git），不写 `data/sheets/<赛季>/`；面板读的时候把两处合并，手写笔记里标 `source: user` 的条目永远优先。TFT Academy 返回空的阵容榜而本机已有榜单时，这次导入算失败，保留已有的。
 - 没有图标缓存时装备栏和已选海克斯认不出，面板上的英雄只显示名字；没有 `data/ext/icons/hud/coins.png`、`swords.png`（客户端自己的金币和交叉双剑图标，`icons sync` 从 CommunityDragon 取，不在仓库里）时不读金币 / 对手标记，`doctor` 和 `selfcheck` 会说。
 - 新赛季界面若改版，需要重新截帧、标注、过一遍门槛；金币遮挡判定的模板由那个图标缩到 1080p 下 17 像素宽做成（`perceive.coin_template`），对手标记的由交叉双剑缩到 10×11（`vision.MARK_PX`），门槛 `GOLD_COIN_MIN`、`MARK_MIN` 都是在 267 张存帧上量的。
-- 要经代理上网的机器：五步都走系统或环境变量里的代理；图标那一步经代理时每个文件一个连接，较慢（没有在真的代理后面试过）。
+- 要经代理上网的机器：六步都走系统或环境变量里的代理；图标那一步经代理时每个文件一个连接，较慢（没有在真的代理后面试过）。
 
 ## 手机 / 平板当第二屏，开机自动启动
 
@@ -248,9 +261,9 @@ AI 教练要另装（`.venv\Scripts\python.exe -m pip install -r requirements-co
 - 读取：`perceive.py` 读 HUD；`detect.py` 三选一；`vision.py` 装备栏、已选海克斯、军械库、下回合对手标记；`clientlog.py` 客户端日志；`games.py` 结算记录和逐次快照；`match.py` 当前对局的状态
 - 分析（纯函数）：`comps.py` 阵容排名（含按已做成装匹配阵容）、星级、转型、上场、羁绊；`recommend.py` 已有棋子与阵容匹配；`pool.py` 卡池和概率；`items.py` 装备；`econ.py` + `advisor.py` 经济和节奏；`augments.py` 海克斯打分和选择记录；`scout.py` 侦察；`personal.py` 我 vs 大盘；`review.py` 对账；`coach.py` AI 教练
 - 截图：`capture.py` 选截法（屏幕 / 按窗口）和回退；`wgc.py` 按窗口截图（Windows Graphics Capture，只用 ctypes）；`capcheck.py` 对局中的按窗口截图自检（`selfcheck --capture`，各项的判法两边共用）；`autocap.py` `live` 对局中自己查按窗口截图；`winutil.py` 找游戏窗口、可见比例
-- 接线：`live.py` 截屏循环；`panel.py` 把各块拼成面板状态（某块出错只影响这一块）；`view.py` 把各块整理成页面直接用的字段（`state.view`）；`home.py` 首页的数据（`/api/home`）；`pages.py` + `pages_api.py` 数据页的数据和接口（`/api/pages/*`）；`server.py` 网页和接口；`stripwin.py` 游戏条窗口（屏幕截图里游戏条那块 `vision.STRIP_RECT` 不读屏）和 `stripctl.py` 游戏条上的按钮；`readings.py` 每个读数这一局读到没有；`selfcheck.py` 补丁日自检；`doctor.py` 环境自检；`bootstrap.py` setup 的五步；`replaygame.py` 回放；`web/` 面板（`index.html` + `app.js` 全屏版，局外由 `home.js` + `home.css` 画首页、`pages.js` + `pages.css` 画数据页、`strip.html` + `strip.js` 游戏条，共用 `core.js` 和阵容卡 `card.js`，样式 `panel.css` / `strip.css`）和对账页（`review.*`，仍用 `style.css`）；`demo.py` 演示数据；`autostart.py` 开机启动；`shortcut.py` 源代码版的快捷方式；`extstats.py` / `blitz.py` / `sheets.py` 外部数据同步；`stats.py` 本地统计库
+- 接线：`live.py` 截屏循环；`panel.py` 把各块拼成面板状态（某块出错只影响这一块）；`view.py` 把各块整理成页面直接用的字段（`state.view`）；`home.py` 首页的数据（`/api/home`）；`pages.py` + `pages_api.py` 数据页的数据和接口（`/api/pages/*`）；`server.py` 网页和接口；`stripwin.py` 游戏条窗口（屏幕截图里游戏条那块 `vision.STRIP_RECT` 不读屏）和 `stripctl.py` 游戏条上的按钮；`readings.py` 每个读数这一局读到没有；`selfcheck.py` 补丁日自检；`doctor.py` 环境自检；`bootstrap.py` setup 的六步；`replaygame.py` 回放；`web/` 面板（`index.html` + `app.js` 全屏版，局外由 `home.js` + `home.css` 画首页、`pages.js` + `pages.css` 画数据页、`strip.html` + `strip.js` 游戏条，共用 `core.js` 和阵容卡 `card.js`，样式 `panel.css` / `strip.css`）和对账页（`review.*`，仍用 `style.css`）；`demo.py` 演示数据；`autostart.py` 开机启动；`shortcut.py` 源代码版的快捷方式；`extstats.py` / `blitz.py` / `sheets.py` / `collab.py`（op.gg 合奏）外部数据同步；`stats.py` 本地统计库
 - 安装版（`tools/build_app.py` 打进安装包的程序）：`desktop.py` 入口（一个实例、托盘、全屏版的 Edge 窗口、自检、`--quit`）；`firstrun.py` + `web/firstrun.html` 第一次运行和「重新取数据」的准备数据页面；`tray.py` 托盘图标和菜单；`update.py` 每天查一次新版本；`appicon.py` 画图标（.ico，和网页、README 用的 `web/logo.svg`、`docs/wordmark-*.svg`）；`_build.py` 只在安装版里有（打包时加的：`APP = True`、版本、构建自哪个提交），`config.is_app()` 靠它判断是不是安装版、数据放不放 `%LOCALAPPDATA%\CloudpeakCoach`
-- `data/ext/` MetaTFT、Blitz 的缓存、`academy/<赛季>/` 导入的 TFT Academy 榜单和 `icons/` 图标；`data/sheets/<赛季>/` 手写的笔记（导入不写这里，格式见 [sheets.md](sheets.md)）；`data/plan.json` 置顶的阵容和本局锁定的阵容（记着它属于哪一局）；`data/.stats_salt` 本机随机盐（统计库里的玩家标识是加盐哈希）；`data/local_identity.json` 认出的本机账号；`data/strip-profile/` 游戏条用的 Edge 配置目录；`data/view-profile/`、`data/selftest-profile/` 安装版的全屏版窗口和自检开游戏条用的 Edge 配置目录；`data/capture_check.json` 按窗口截图的结论（都不进 git）
+- `data/ext/` MetaTFT、Blitz 的缓存、`opgg/collab-<赛季>.json` op.gg 合奏统计、`academy/<赛季>/` 导入的 TFT Academy 榜单和 `icons/` 图标；`data/sheets/<赛季>/` 手写的笔记（导入不写这里，格式见 [sheets.md](sheets.md)）；`data/plan.json` 置顶的阵容和本局锁定的阵容（记着它属于哪一局）；`data/.stats_salt` 本机随机盐（统计库里的玩家标识是加盐哈希）；`data/local_identity.json` 认出的本机账号；`data/strip-profile/` 游戏条用的 Edge 配置目录；`data/view-profile/`、`data/selftest-profile/` 安装版的全屏版窗口和自检开游戏条用的 Edge 配置目录；`data/capture_check.json` 按窗口截图的结论（都不进 git）
 - `tools/`：`install.py`（`setup.bat` 运行的安装脚本）、`lock_requirements.py`（生成锁定的依赖清单）、两个给 `.bat` 打印的中文提示文件、`build_app.py` + `installer.nsi` + `build-requirements.txt`（打安装包，见 [app.md](app.md)）、`publish_check.py`（公开推送前的检查，见 [develop.md](develop.md)）
 - `tests/ui/`：页面在各种窗口大小下放不放得下的检查（`fit_check.py`：用本机真实数据按演示的方式造出各阶段和加压状态，在 127.0.0.1:8852 起面板（`--port` 可换），用无头 Edge 在 2560×1360 到 390×844 共 12 种尺寸（含 2194×1130：面板自己的窗口，4K 屏 175%；2560×945、1920×945：带鱼屏和 1080p 屏的最大化浏览器）打开全屏版（局外即首页，有置顶和没置顶两种）、首页的阵容表 / 一图流 / 海克斯评级 / 装备、首页点开的阵容卡、阵容表里点开的阵容卡（切到前期）、局内盖在对局页上的阵容表和从它点开的一套、局内打开的一图流和弈子页、一图流里点开一个弈子的装备胜率（装备 / 三神装 / 信息差 三个页签，局外和局内各一次）、在一图流第一张有站位的卡上用鼠标（真的按下、移动、松开）把一个弈子拖到空格（这次检查自己的站位文件，放在它的临时文件夹里，跑完删掉，不碰数据文件夹）、四个数据页（热门阵容另外按 弈子 / 装备 / 三神装 / 变阵 各点开一次第一套，弈子页点开第一个棋子；`--pages pages` 只跑这些）、游戏条和对账页，报横向溢出（点开的卡和阵容表那一层左右滑也算）、被裁掉的内容、跑出页面或窗口的元素、小于 12px 的字，每页截图、每个尺寸拼一张总览图，并列出 2194×1130、1920×1040 下每个局内页一屏折叠默认收起了哪些块；`--web <目录>` 可换成另一版页面做前后对比；`--scheme light|dark` 让页面以为系统是浅色或深色，默认深色；`--theme auto|light|dark` 把顶栏的开关设成那一种，只在内存里，不写数据文件夹）；pytest 只在装了 Edge 且有真实数据时跑其中 4 个尺寸的加压状态和有置顶的首页，以及 390×844 的数据页（`test_fit.py`）
 - `logs/timeline/*.jsonl` 每次监测的时间线（决策点、三选一、选择、性能、错误；读数：`reading_missing`、`reading_back`、`reading_conflict`、每局结束一条 `readings`；游戏条：`strip` 的 open / click / hotkey / unanswered / close；截图：`capture` 的 method / fallback）；`logs/frames/` 截图；`logs/games/` 每局结算（`index.jsonl` 名次列表、`<对局号>.json` 最后一份结算文件、`<对局号>.snapshots.jsonl` 逐次快照、`eog-writes.jsonl` 每次改写的时间和阶段、`<对局号>.ledger.json` 买入 / 升星账本、`<对局号>.augments.json` 海克斯选择）；`logs/reviews/marks.json` 你的标注

@@ -177,6 +177,11 @@ AUG_TRAIT_MINOR = 0.5
 PROMISE_MAIN, PROMISE_MAIN_LATE, PROMISE_CARRY, PROMISE_CORE = 0.5, 0.25, 0.35, 0.2
 PROMISE_RAMP = ("4-1", "4-6")
 W_ENCOUNTER_GIFT = W_AUG_HERO  # the unit the lobby's encounter handed me (城邦送的, encounter_gift): one owned unit of the comp, as a hero augment's
+# this game's 合奏 group (collab.py; the player gives it on the panel): a comp holding COLLAB_MIN+ of its units (娑娜 counted, as
+# the game counts her) turns 合奏 on in this game - as a trait augment of a trait it plays; COLLAB_TWO+ (its second
+# breakpoint): twice that (Ray 2026-12-07: 现有阵容推荐里，如果某套阵容和这局的合奏组重合多，可以排前一点)
+W_COLLAB = W_AUG_TRAIT
+COLLAB_MIN, COLLAB_TWO = 3, 5
 # The comp's own guide lists the augment (Blitz top augments, MetaTFT in-comp letter of a guide whose title
 # names the comp: augments.comp_letters): half a unit. A listing says the augment is played in the comp, not
 # that it adds a member (hero / trait do): the module's half for a second-hand "maybe" (as LEDGER_ONLY_WEIGHT,
@@ -1605,7 +1610,26 @@ def _hand_terms(comp: dict[str, Any], held: Holdings, hand: dict[str, Any], base
     encounter = {"points": round(W_ENCOUNTER_GIFT if uses else 0.0, 3), "unit": gift.get("unit"), "name": gift.get("name"), "until": gift.get("until"),
                  "encounter": gift.get("encounter_name"), "main_carry": bool(uses and gift["unit"] == carry),
                  "reasons": [f"用得上城邦送的 {gift.get('name')}{until}"] if uses else [], "weight": W_ENCOUNTER_GIFT, "source": "clientlog"}
-    return {"augments": augments, "emblems": emblems, "carry": carry_term, "encounter": encounter}
+    out = {"augments": augments, "emblems": emblems, "carry": carry_term, "encounter": encounter}
+    if isinstance(hand.get("collab"), dict):  # the 合奏 term only once the game's group is chosen (panel.collab_hand)
+        out["collab"] = collab_term(comp, hand, lk)
+    return out
+
+
+def collab_term(comp: dict[str, Any], hand: dict[str, Any], lk: Lookup) -> dict[str, Any]:
+    """The comp against this game's 合奏 group (``hand["collab"]``: {no, units, holders}, ``panel.hand_of``): how many of
+    the group's units (and 娑娜) it holds; W_COLLAB from COLLAB_MIN of them (合奏 on), twice from COLLAB_TWO."""
+    group = hand.get("collab") if isinstance(hand.get("collab"), dict) else None
+    if not group:
+        return {"points": 0.0, "group": None, "units": [], "count": 0, "tier": 0, "reasons": [], "weight": W_COLLAB, "source": "panel"}
+    mine = set(group.get("units") or []) | set(group.get("holders") or [])
+    have = [u["id"] for u in comp["units"] if u["id"] in mine]
+    have = list(dict.fromkeys(have))
+    tier = 2 if len(have) >= COLLAB_TWO else 1 if len(have) >= COLLAB_MIN else 0
+    names = [lk.unit_name(u) for u in have]
+    reasons = [f"这局的合奏组有它的 {len(have)} 个弈子（{'、'.join(names)}），能开 {COLLAB_TWO if tier == 2 else COLLAB_MIN} 合奏"] if tier else []
+    return {"points": round(W_COLLAB * tier, 3), "group": group.get("no"), "units": [{"id": u, "name": n} for u, n in zip(have, names)],
+            "count": len(have), "tier": tier, "reasons": reasons, "weight": W_COLLAB, "source": "panel"}
 
 
 def encounter_gift(match: dict[str, Any] | None, setdata: "SetData | Lookup") -> dict[str, Any] | None:
@@ -2283,6 +2307,8 @@ def _why_hand(bd: dict[str, Any]) -> str:
         parts.append(f"主C {bd['carry']['carry_name']} 不在手（{bd['carry']['points']:+.2f}）")
     if (bd.get("encounter") or {}).get("points"):
         parts.append(f"城邦送的 {bd['encounter']['name']}")
+    if (bd.get("collab") or {}).get("points"):
+        parts.append(f"合奏 {bd['collab']['count']} 个")
     return "".join(" · " + p for p in parts)
 
 

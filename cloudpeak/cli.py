@@ -4,6 +4,7 @@
   sync       download the static set data (names, descriptions) for the configured set
   sheets     import | init | check the pre-game sheets
   blitz      download Blitz's comp guides (level stages, rolling gold, win conditions)
+  collab     download op.gg's 合奏 (Collab) groups and their numbers (cloudpeak.collab)
   icons      sync: download the item / augment icons the screen readers compare with, and champion portraits
   live       run the monitor and the panel (and the strip window over the game while a game is on)
   app        the desktop app the installer carries (cloudpeak.desktop): a tray icon, the first run's fetch on a page,
@@ -249,10 +250,12 @@ def _coach_ask(cfg: dict[str, Any], setdata: SetData, alias: dict[str, str]):
 
 
 def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, cache: SheetsCache, on_plan_change,
-               get_bundles=None, augment_pick=None, anonymize: bool = False):
+               get_bundles=None, augment_pick=None, anonymize: bool = False, get_collab=None, collab_act=None):
     """The web app. ``get_bundles() -> (MetaTFT bundle, Blitz bundle)``: the ones the panel uses (the
     plan accepts their comp ids, the review page compares with them); ``augment_pick``: see server.
-    ``anonymize`` (the demo): the review page with synthetic player names and game ids, no screenshots."""
+    ``anonymize`` (the demo): the review page with synthetic player names and game ids, no screenshots.
+    ``get_collab()``: the 合奏 groups the panel goes by (``collab.group_list``; default: what is on disk); ``collab_act(body)``:
+    a 合奏 pick from the panel (``collab.Choice.act`` and the state built again; None: ``POST /api/collab`` answers 404)."""
     from .config import LOGS_DIR
     from .pages import PagesData
     from .pages_api import register_pages
@@ -270,6 +273,10 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
         from .tanks import applied
 
         get_bundles = lambda: applied(load_bundle(set_key), None, setdata)  # noqa: E731  # main tanks by their statistics (tanks.py)
+    if get_collab is None:
+        from .collab import current
+
+        get_collab = lambda: current(set_key)  # noqa: E731
 
     # the whole review: decision points, every write's lobby, final boards, ledgers, me vs the field
     get_review = lambda: load_review(setdata, alias=alias, bundle=get_bundles()[0], db_path=DB_PATH)  # noqa: E731
@@ -299,8 +306,15 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
         src = names.get("src")  # the objects, by identity (an id can be reused once its object is freed)
         if src is None or src[0] is not bundle or src[1] is not blitz:  # candidates' names do not depend on the guides
             names.update(src=(bundle, blitz), cands=candidates(bundle, blitz, Lookup(setdata)))
-        inp = PanelInput(setdata=setdata, sheets=cache.get(), bundle=bundle, blitz=blitz, blitz_raw=load_blitz_raw(set_key), comp_guides=guides)
+        inp = PanelInput(setdata=setdata, sheets=cache.get(), bundle=bundle, blitz=blitz, blitz_raw=load_blitz_raw(set_key), comp_guides=guides,
+                         collab_groups=get_collab())
         return card_for(inp, key, names["cands"])
+
+    def collab_list() -> dict[str, Any]:  # GET /api/collab: every 合奏 group with its numbers, the picker's units
+        from .collab import list_payload
+        from .comps import Lookup
+
+        return list_payload(get_collab(), Lookup(setdata))
 
     home_memo: dict[str, Any] = {}
 
@@ -331,6 +345,8 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
         home_data=home_data,
         theme_store=ThemeStore(DATA_DIR / "ui.json"),
         layout_store=layouts,
+        collab_list=collab_list,
+        collab_act=collab_act,
     )
     register_pages(app, PagesData(setdata, get_bundles, cache.get))  # the content pages (cloudpeak/pages_api.py)
     return app
@@ -393,7 +409,8 @@ def make_live(cfg: dict[str, Any], set_key: str, setdata: SetData, host: str, po
     monitor = LiveMonitor(cfg, hub, setdata, cache.get, plan, strip=_strip_for_live(cfg, host, port, say))
     app = _build_app(cfg, set_key, setdata, hub, plan, cache, monitor.republish,
                      get_bundles=lambda: (monitor.bundle, monitor.blitz),
-                     augment_pick=lambda aid, offer_id, slot: monitor.augment_pick(aid, offer_id, slot))
+                     augment_pick=lambda aid, offer_id, slot: monitor.augment_pick(aid, offer_id, slot),
+                     get_collab=lambda: monitor.collab_groups, collab_act=monitor.collab_act)
     say(f"时间线日志：{monitor.timeline.path}")
     return monitor, app
 
@@ -514,6 +531,10 @@ def _demo_states(cfg: dict[str, Any], set_key: str, setdata: SetData, cache: She
     applied(bundle, blitz, setdata)  # main tanks built by their statistics, as live (tanks.py)
     guides = load_comp_guides(queue=queue_for(setdata.channel)) if bundle is not None else None
     blitz_raw = load_blitz_raw(set_key)
+    from .collab import Choice, current as collab_current
+
+    collab_groups = collab_current(set_key)  # 合奏: what is on disk; the demo's pick stays in memory
+    collab_choice = Choice()
     # The game: the last recorded one with the player put back into a planning round (it is a game that ended, and
     # the page of a player who is out says 已出局 and nothing else); without a recorded game, one made up from the
     # comp data, so that a new install sees the in-game page too.
@@ -579,7 +600,8 @@ def _demo_states(cfg: dict[str, Any], set_key: str, setdata: SetData, cache: She
         inp = PanelInput(setdata=setdata, sheets=cache.get(), bundle=bundle, blitz=blitz, match=match, hud=hud, offer_hud=hud,
                          plan=plan.aim(), offer=tracker.snapshot(), vision=copy.deepcopy(readings),
                          screens={"carousel": name == "carousel", "armory": name == "armory"},
-                         picks=picks.view(demo.DEMO_GAME_ID, setdata)["picks"], comp_guides=guides, blitz_raw=blitz_raw)
+                         picks=picks.view(demo.DEMO_GAME_ID, setdata)["picks"], comp_guides=guides, blitz_raw=blitz_raw,
+                         collab_groups=collab_groups, collab=collab_choice.view(collab_groups))
         blocks = panel.build(inp)
         blocks.pop("_ms", None)
         blocks["recommend"]["sync"] = {"state": "ok", "error": None, "at": None}
@@ -596,6 +618,7 @@ def _demo_states(cfg: dict[str, Any], set_key: str, setdata: SetData, cache: She
         return state
 
     build.bundles = (bundle, blitz)  # type: ignore[attr-defined]  # for the plan's valid ids and the review
+    build.collab = (collab_choice, collab_groups)  # type: ignore[attr-defined]
     build.phases = phases  # type: ignore[attr-defined]
     build.source = "recorded" if recorded is not None else ("sample" if sample else None)  # type: ignore[attr-defined]
     build.passed_over = len(passed_over)  # type: ignore[attr-defined]
@@ -667,6 +690,16 @@ def cmd_demo(args: argparse.Namespace) -> None:
         publish()
         return res
 
+    # the demo states' 合奏 choice and groups (_demo_states; a stand-in build without them: a choice of its own, no groups)
+    from .collab import Choice
+
+    collab_choice, collab_groups = getattr(build, "collab", None) or (Choice(), None)
+
+    def collab_act(body: dict[str, Any]) -> dict[str, Any]:  # the demo's 合奏 pick: in memory
+        res = collab_choice.act(body, collab_groups)
+        publish()
+        return res
+
     def driver() -> None:
         while not stop.is_set():
             publish()
@@ -675,7 +708,7 @@ def cmd_demo(args: argparse.Namespace) -> None:
             step["i"] += 1
 
     app = _build_app(cfg, set_key, setdata, hub, plan, cache, publish, get_bundles=lambda: build.bundles, augment_pick=pick,
-                     anonymize=True)
+                     anonymize=True, get_collab=lambda: collab_groups, collab_act=collab_act)
     threading.Thread(target=driver, name="cloudpeak-demo", daemon=True).start()
     game = _demo_game_line(getattr(build, "source", "recorded"), getattr(build, "passed_over", 0))
     _say(f"演示模式：{game}。循环播放“{' -> '.join(label for _, label, _ in phases)}”，玩家名换成 P1..P8；不截屏、不读游戏。")
@@ -772,6 +805,26 @@ def cmd_games(args: argparse.Namespace) -> None:
 
 
 # -------------------------------------------------------------------- stats
+
+
+def cmd_collab(args: argparse.Namespace) -> None:
+    from .collab import CollabError, load_bundled, load_collab, sync_collab
+
+    cfg = load_config()
+    set_key = _set_key(args, cfg)
+    setdata = _require_setdata(set_key)
+    _say(f"下载第 {set_key} 赛季的 op.gg 合奏统计…")
+    try:
+        bundle = sync_collab(setdata, log=_say)
+    except CollabError as exc:
+        old, own = load_collab(set_key), load_bundled(set_key)
+        _fail(f"失败：{exc}" + (f"；保留上一次的 {len(old['groups'])} 组" if old else
+                                f"；用程序自带的 {len(own['groups'])} 组名单（没有局数和名次）" if own else ""))
+    names = {c.id: c.name() for c in setdata.champions}
+    for g in bundle["groups"]:
+        v = (g.get("views") or {}).get("tier1") or {}
+        avg = f"3 合奏均名 {v['avg']:.2f}（{v['boards']} 局）" if isinstance(v.get("avg"), (int, float)) else "3 合奏没有统计"
+        _say(f"  #{g['no']:<2} {' / '.join(names.get(u, u) for u in g['units'])}：{avg}")
 
 
 def cmd_blitz(args: argparse.Namespace) -> None:
@@ -1349,6 +1402,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="忽略缓存，强制重新下载")
     add_set(p)
     p.set_defaults(func=cmd_stats)
+
+    p = sub.add_parser("collab", help="下载 op.gg 的合奏统计（40 组合奏各自的名次、常带的弈子）")
+    add_set(p)
+    p.set_defaults(func=cmd_collab)
 
     p = sub.add_parser("blitz", help="下载 Blitz 阵容数据（升级节奏、各级搜牌金币、成型条件）")
     p.add_argument("--top", type=int, default=10, help="列出均名最好的几套，默认 10")

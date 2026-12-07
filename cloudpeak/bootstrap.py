@@ -7,7 +7,8 @@ README (two of them not mentioned among the install steps at all):
   2. TFT Academy's tier lists                  (``sheets import``)    expert letters, comps and their augments
   3. MetaTFT statistics                        (``stats --sync``)     comps, unit / item placements
   4. Blitz comp guides                         (``blitz``)            level-up stages, rolling gold, positions
-  5. item / augment icons and champion portraits (``icons sync``)     what the screen readers compare with
+  5. op.gg's 合奏 statistics                    (``collab``)           the 合奏 groups, each one's placements
+  6. item / augment icons and champion portraits (``icons sync``)     what the screen readers compare with
 
 Every step leaves what is on disk untouched when it fails, says so, names the command that retries it
 alone, and the next step still runs (all but the first need only the static data). A step that got only
@@ -108,6 +109,15 @@ def _blitz(ctx: Context) -> str:
     return f"阵容 {len(bundle['comps'])} 套（{bundle['query'].get('patch')}），{bundle['metatft_linked']} 套对上了 MetaTFT 阵容"
 
 
+def _collab(ctx: Context) -> str:
+    from .collab import sync_collab
+
+    bundle = sync_collab(ctx.setdata, log=ctx.sub)
+    c = bundle.get("check") or {}
+    same = "，和自带名单一致" if not c.get("missing") and not c.get("added") else f"，和自带名单不一致（少 {c.get('missing')}，多 {c.get('added')}）"
+    return f"合奏 {len(bundle['groups'])} 组（{bundle.get('patch') or '版本未知'}，op.gg 统计于 {bundle.get('updated') or '未知'}）{same}"
+
+
 class Incomplete(Exception):
     """A step that fetched only a part of what it should have; the message is written for the player."""
 
@@ -128,16 +138,18 @@ STEPS: tuple[Step, ...] = (
     Step("sheets", "TFT Academy 专家榜单（海克斯评级、阵容）", _sheets, "sheets import"),
     Step("metatft", "MetaTFT 统计（热门阵容、棋子和装备的名次；每个棋子一个请求，约两三分钟）", _metatft, "stats --sync"),
     Step("blitz", "Blitz 阵容攻略（升级节奏、搜牌金币、站位）", _blitz, "blitz"),
+    Step("collab", "op.gg 合奏统计（每局合奏组的名次、常带的弈子）", _collab, "collab"),
     Step("icons", "装备 / 海克斯图标和英雄头像（读屏比对和面板显示用，约 20 MB）", _icons, "icons sync"),
 )
 
 
 def _why(exc: BaseException) -> str:
     from .blitz import BlitzError
+    from .collab import CollabError
     from .extstats import ExtError
     from .setdata import SyncError
 
-    if isinstance(exc, (SyncError, ExtError, BlitzError, Incomplete)):  # written for the player already
+    if isinstance(exc, (SyncError, ExtError, BlitzError, CollabError, Incomplete)):  # written for the player already
         return str(exc)
     import sqlite3
 
@@ -256,7 +268,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     channel = args.channel or cfg["set"]["channel"]
     if args.check_channel:
         raise SystemExit(check_channel(set_key, channel, _say))
-    _say(f"准备第 {set_key} 赛季的数据（通道 {channel}）：静态数据、专家榜单、MetaTFT 统计、Blitz 阵容、图标。"
+    _say(f"准备第 {set_key} 赛季的数据（通道 {channel}）：静态数据、专家榜单、MetaTFT 统计、Blitz 阵容、op.gg 合奏统计、图标。"
          "只读取这几个站点的公开数据，不上传任何东西。")
     t0 = time.monotonic()
     results = run_setup(cfg, set_key, channel, force=bool(args.force), say=_say)
@@ -268,7 +280,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
 
 def register(sub: Any, add_set: Callable[[argparse.ArgumentParser], None]) -> None:
     """The ``setup`` sub-command on the CLI's parser."""
-    p = sub.add_parser("setup", help="首次安装：一条命令取齐静态数据、专家榜单、MetaTFT / Blitz 阵容和图标（可重复运行）")
+    p = sub.add_parser("setup", help="首次安装：一条命令取齐静态数据、专家榜单、MetaTFT / Blitz 阵容、op.gg 合奏统计和图标（可重复运行）")
     add_set(p)
     p.add_argument("--channel", choices=["pbe", "latest"], help="数据通道，默认取 config.yaml")
     p.add_argument("--force", action="store_true", help="MetaTFT 统计忽略缓存，全部重新下载")

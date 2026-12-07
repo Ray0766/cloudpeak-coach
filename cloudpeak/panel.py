@@ -38,12 +38,12 @@ from .plan import LOCK_PREFIX
 # Order of computation: later blocks use earlier ones (target <- comps; compcard <- target; econ <- scout;
 # augments <- scout's lobby ranks).
 BLOCKS = ("recommend", "comps", "target", "fit", "compcard", "pool", "items", "scout", "econ", "augments", "situation", "perception",
-          "quests")
+          "quests", "collab")
 # Fields of an ``augments_state`` card copied onto the offer card of the same slot (the offer card's
 # own fields - slot, id, name, tier, desc, note ... - are kept).
 CARD_FIELDS = ("letter", "total", "rank", "pick", "breakdown", "reroll", "rerolls", "rerolls_left", "rerolls_left_min", "shown", "tier_name", "hero",
                "strength_class")
-HAND_TERMS = ("augments", "emblems", "carry")  # the score terms ``comps.hand_context`` adds (shown on the target block)
+HAND_TERMS = ("augments", "emblems", "carry", "collab")  # the score terms ``comps.hand_context`` adds (shown on the target block)
 ALT_FACES = 3  # portraits next to an alternative's name: its signature champions, then its carries (display only)
 CRAFT_OTHERS = 10  # other comps (best score first) handed to the craft advice; it searches items.CRAFT_ALT_COMPS of them
 ERROR_LEN = 200
@@ -80,6 +80,10 @@ class PanelInput:
     # the HUD's gold against the log (cloudpeak.handgold): {"records": the game's gold records (None: none recorded),
     # "events": the ledger's events with their times, "now": the time of this build}; None: not checked (no log)
     gold: dict[str, Any] | None = None
+    # 合奏 (collab.py): the groups (collab.group_list) and this game's group as the player gave it (collab.Choice.view);
+    # None: no list / no choice
+    collab_groups: dict[str, Any] | None = None
+    collab: dict[str, Any] | None = None
 
 
 @dataclass
@@ -452,6 +456,9 @@ class Panel:
         guard("quests", lambda: {"items": []} if out_now or inp.match is None else quests_mod.quests_state(
             inp.picks, inp.setdata, lk if lk is not None else comps_mod.Lookup(inp.setdata), inp.match,
             getattr(inp.hud, "level", None), inp.vision.get("bench") if isinstance(inp.vision.get("bench"), dict) else None))
+        # this game's 合奏 group (collab.py): the panel's picker and the chosen group's card keys (with the hand's emblems:
+        # its 爵士乐 board's too)
+        guard("collab", lambda: collab_block(inp, lk, hand))
         if out_now:  # nothing left to play for: the hand, craft and fast-9 suggestions are withdrawn, with one line why
             for name in ("comps", "items", "econ"):
                 if isinstance(out.get(name), dict) and "error" not in out[name]:
@@ -1245,6 +1252,9 @@ def pick_reasons(x: dict[str, Any] | None) -> dict[str, list[dict[str, str]]]:
     enc = bd.get("encounter") or {}
     if pts("encounter") > 0 and enc.get("name"):  # Ray 2026-11-30: 推荐理由里写「用得上城邦送的 X」
         good.append((pts("encounter"), "encounter", f"用得上城邦送的 {enc['name']}" + (f"（{enc['until']} 起能上场）" if enc.get("until") else "")))
+    co = bd.get("collab") or {}
+    if pts("collab") > 0 and co.get("units"):  # this game's 合奏 group (collab.py)
+        good.append((pts("collab"), "collab", f"合奏：有这局合奏组的 {co['count']} 个弈子（{'、'.join(u['name'] for u in co['units'][:5])}）"))
     players = [p for p in (bd.get("contested") or {}).get("players") or [] if isinstance(p, dict)]
     if pts("contested") < 0 and players:
         bad.append((pts("contested"), "contested", f"{len(players)} 个对手在拿它的棋子"))
@@ -1275,7 +1285,8 @@ def tier_view(comp: dict[str, Any] | None, sheets: Any, lk: Any) -> dict[str, An
 
 _TERM_WORDS = {"coverage": "场上已有的它的棋子更多", "stars": "它的棋子星级更高", "items": "装备更合", "augments": "海克斯更合",
                "emblems": "纹章更合", "core_item": "核心装已有或能合", "strength": "均名更好", "contested": "争它的人更少",
-               "carry": "主C 已在手", "anchor": "招牌棋子已 2★", "encounter": "用得上城邦送的弈子"}
+               "carry": "主C 已在手", "anchor": "招牌棋子已 2★", "encounter": "用得上城邦送的弈子",
+               "collab": "这局的合奏弈子更多"}
 
 
 def over_tier(mine: dict[str, Any], pool: list[dict[str, Any]], vals: dict[str, float], board_star: dict[str, int],
@@ -1458,9 +1469,33 @@ def hand_of(inp: PanelInput, prev_board: list[dict[str, Any]] | None = None,
         prev = inp.scout_prev if isinstance(inp.scout_prev, dict) and str(inp.scout_prev.get("game_id")) == str(inp.match.get("game_id")) else None
         prev_board = list(((prev or {}).get("me") or {}).get("board") or []) if prev else None
     bench = inp.vision.get("bench")
-    return hand_context(inp.picks or [], bench if isinstance(bench, dict) and bench.get("value") is not None else None,
+    hand = hand_context(inp.picks or [], bench if isinstance(bench, dict) and bench.get("value") is not None else None,
                         board, inp.setdata, stage=stage, prev_board=prev_board, gift=encounter_gift(inp.match, inp.setdata),
                         promised=promised if promised is not None else augment_units(inp.match, inp.setdata))
+    group = collab_hand(inp)
+    if group is not None:  # the comps holding 3+ of its units rank higher (comps.collab_term)
+        hand["collab"] = group
+    return hand
+
+
+def collab_hand(inp: PanelInput) -> dict[str, Any] | None:
+    """This game's 合奏 group as the score takes it (``comps.collab_term``): ``{no, units, holders}``; None when none is chosen."""
+    from .collab import group_of
+
+    no = (inp.collab or {}).get("chosen") if isinstance(inp.collab, dict) else None
+    g = group_of(inp.collab_groups, no) if no is not None else None
+    if g is None:
+        return None
+    return {"no": g["no"], "units": list(g["units"]), "holders": list((inp.collab_groups or {}).get("holders") or [])}
+
+
+def collab_block(inp: PanelInput, lk: Any, hand: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The panel's ``collab`` block (``collab.state_block``; the 转职 emblems of ``hand``, ``collab.emblem_slots``, give the
+    chosen group a 爵士乐 card)."""
+    from .collab import emblem_slots, state_block
+    from .comps import Lookup
+
+    return state_block(inp.collab_groups, inp.collab, lk if lk is not None else Lookup(inp.setdata), emblem_slots(hand))
 
 
 def lobby_ranks_of(scout: Any) -> dict[Any, dict[str, Any]] | None:
@@ -1495,7 +1530,7 @@ def card_for(inp: PanelInput, key: str, cands: list[dict[str, Any]] | None = Non
         (c for c in cands or [] if c.get("source") == "metatft" and str(c.get("metatft_id")) == str(key)), None)
     twin = blitz_twin(me, cands or [])
     card = comp_card(twin["key"] if twin is not None else key, inp.setdata, blitz=inp.blitz, metatft=inp.bundle, sheets=inp.sheets,
-                     blitz_raw=inp.blitz_raw, comp_guides=inp.comp_guides)
+                     blitz_raw=inp.blitz_raw, comp_guides=inp.comp_guides, collab=inp.collab_groups)
     if card is not None and twin is not None:
         card["notes"].insert(0, f"{what}是 MetaTFT 的「{name or me['name']}」：MetaTFT 没有站位和分等级阵容，这里是 Blitz 同名阵容的卡")  # type: ignore[index]
         card["twin_of"] = me["key"]  # type: ignore[index]

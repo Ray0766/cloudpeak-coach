@@ -8,7 +8,8 @@ hands over a click's point, the control under it is done), ``/review`` + ``/api/
 ``/api/review/mark``, ``/api/frame``, ``/api/icon/{kind}/{id}`` (cached champion portraits and
 item / augment / armory icons), ``/api/icons`` (which icons are cached, so the panel shows a name
 instead of a placeholder tile), ``/api/compcard?key=`` (one comp's card, on demand),
-``/api/augment_pick`` (POST: "I took this card"), ``/api/coach`` (POST: a question about a
+``/api/augment_pick`` (POST: "I took this card"), ``/api/collab`` (GET: the 合奏 groups; POST: this game's group),
+``/api/coach`` (POST: a question about a
 finished game for the AI coach). Nothing else.
 Every POST checks that the request comes from the panel's own origin.
 
@@ -282,6 +283,8 @@ def create_app(
     home_data: Callable[[], dict[str, Any]] | None = None,
     theme_store: "ThemeStore | None" = None,
     layout_store: Any = None,
+    collab_list: Callable[[], dict[str, Any]] | None = None,
+    collab_act: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> FastAPI:
     """``augment_pick(augment_id, offer_id, slot)`` records a panel click (raises ValueError when
     there is no game); ``coach_ask(game_id, question, history)`` returns ``coach.ask``'s dict (raises
@@ -290,6 +293,8 @@ def create_app(
     ``comp_card(key)``: ``compcard.comp_card`` on the panel's bundles, None for an unknown key.
     ``home_data()``: the home page's data (``home.home_payload``); None: ``/api/home`` answers 404.
     ``layout_store``: the comps' boards as the player moved them (``layouts.LayoutStore``); None: ``/api/layout`` answers 404.
+    ``collab_list()``: every 合奏 group (``collab.list_payload``, ``GET /api/collab``); ``collab_act(body)``: this game's group as
+    the panel gives it (``collab.Choice.act``: raises ValueError for a bad body; ``POST /api/collab``). None: the route answers 404.
 """
     icon_root = Path(icon_dir) if icon_dir is not None else ICON_DIR
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -633,6 +638,30 @@ def create_app(
                 return JSONResponse({"error": "站位不合法：只能在棋盘里移动或交换这套阵容的弈子"}, status_code=400)
             layout_store.save(own, spots)
         return JSONResponse({"ok": True, "key": own, "card": comp_card(key)}, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/collab")
+    def api_collab_list(request: Request) -> JSONResponse:
+        """Every 合奏 group with op.gg's numbers and the picker's units (collab.list_payload)."""
+        if collab_list is None:
+            return JSONResponse({"error": "未启用"}, status_code=404)
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse({"error": "来源不匹配"}, status_code=403)
+        return JSONResponse(collab_list(), headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/collab")
+    async def api_collab(request: Request) -> JSONResponse:
+        """This game's 合奏 group (Ray 2026-12-07): {"units": [the 合奏 units seen]} narrows the groups (one left is chosen),
+        {"group": n} chooses one, {"clear": true} clears. Answers {ok, collab: the choice (seen, chosen, auto, candidates, key)}."""
+        if collab_act is None:
+            return JSONResponse({"error": "未启用"}, status_code=404)
+        body, bad = await own_json(request)
+        if bad is not None:
+            return bad
+        try:
+            view = collab_act(body)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True, "collab": view})
 
     @app.get("/api/home")
     def api_home(request: Request) -> JSONResponse:

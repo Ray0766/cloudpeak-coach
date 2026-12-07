@@ -79,8 +79,9 @@ def test_without_static_data_the_other_steps_are_skipped_and_said_so_unless_an_o
     assert [r.ok for r in results] == [False, True] and ran == ["99.1"] and "    沿用本机已有的静态数据（99.1）" in said
 
 
-def test_the_setup_command_fetches_the_five_sources_once_each_and_exits_nonzero_only_when_one_failed(monkeypatch, capsys):
+def test_the_setup_command_fetches_the_six_sources_once_each_and_exits_nonzero_only_when_one_failed(monkeypatch, capsys):
     import cloudpeak.blitz as blitz
+    import cloudpeak.collab as collab
     import cloudpeak.extstats as extstats
     import cloudpeak.importers as importers
     import cloudpeak.setdata as setdata_mod
@@ -99,12 +100,16 @@ def test_the_setup_command_fetches_the_five_sources_once_each_and_exits_nonzero_
         "bundle": {"comps": [{"id": "m1"}]}, "counts": {"comp": 1, "unit": 2, "item": 3, "requests": 4}})
     monkeypatch.setattr(blitz, "sync_blitz", lambda setdata, cfg, metatft_comps=None, log=print: calls.append(("blitz", metatft_comps)) or {
         "comps": [{}, {}], "query": {"patch": "99.1"}, "metatft_linked": 1})
+    monkeypatch.setattr(collab, "sync_collab", lambda setdata, log=print: calls.append(("collab", setdata.set_key)) or {
+        "groups": [{}] * 40, "patch": "99.1b", "updated": "2026-12-07T05:12:59Z", "check": {"missing": [], "added": []}})
     monkeypatch.setattr(vision, "sync_icons", lambda set_key, channel, log=print: calls.append(("icons", set_key, channel)) or {
         "items": {"a": 1}, "augments": {}, "armory_items": {}, "champions": {"x": 1, "y": 2}})
     cli.main(["setup", "--set", key, "--channel", "latest", "--force"])
     out = capsys.readouterr().out
-    assert calls == [("setdata", key, "latest"), ("sheets", key), ("metatft", True), ("blitz", [{"id": "m1"}]), ("icons", key, "latest")]
-    assert [line[:5] for line in out.splitlines() if line.startswith("[")] == ["[1/5]", "[2/5]", "[3/5]", "[4/5]", "[5/5]"]
+    assert calls == [("setdata", key, "latest"), ("sheets", key), ("metatft", True), ("blitz", [{"id": "m1"}]), ("collab", key),
+                     ("icons", key, "latest")]
+    assert [line[:5] for line in out.splitlines() if line.startswith("[")] == ["[1/6]", "[2/6]", "[3/6]", "[4/6]", "[5/6]", "[6/6]"]
+    assert "合奏 40 组（99.1b，op.gg 统计于 2026-12-07T05:12:59Z），和自带名单一致" in out
     assert "都取好了" in out and "阵容 3 套，海克斯评级 5 个" in out and "champions 2" in out and "这次发了 4 个请求" in out
     assert setdata_path(key).exists() and importers.last_checked(key) > 0  # saved under the home folder; live's refresh counts from now
     # one source down: the rest still runs, the closing lines name the retry, the exit status is 1
@@ -113,8 +118,8 @@ def test_the_setup_command_fetches_the_five_sources_once_each_and_exits_nonzero_
     with pytest.raises(SystemExit) as exit_:
         cli.main(["setup", "--set", key])
     out = capsys.readouterr().out
-    assert exit_.value.code == 1 and [c[0] for c in calls] == ["setdata", "sheets", "metatft", "icons"]
-    assert "4/5 步完成" in out and "Blitz 阵容攻略：Blitz 上没有找到第 775 赛季的阵容数据" in out
+    assert exit_.value.code == 1 and [c[0] for c in calls] == ["setdata", "sheets", "metatft", "collab", "icons"]
+    assert "5/6 步完成" in out and "Blitz 阵容攻略：Blitz 上没有找到第 775 赛季的阵容数据" in out
     assert f"重试：.venv\\Scripts\\python.exe -m cloudpeak blitz --set {key}" in out
 
 

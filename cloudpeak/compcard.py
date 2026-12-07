@@ -539,10 +539,12 @@ def _tank_part(note: dict[str, Any] | None, lk: Lookup) -> dict[str, Any]:
         "rule": note.get("rule"), "min_games": TANK_MIN_GAMES}}
 
 
-def _traits(unit_ids: Sequence[str], blitz_traits: Iterable[dict[str, Any]] | None, lk: Lookup) -> list[dict[str, Any]]:
+def _traits(unit_ids: Sequence[str], blitz_traits: Iterable[dict[str, Any]] | None, lk: Lookup,
+            extra: dict[str, list[str]] | None = None) -> list[dict[str, Any]]:
+    """``extra``: traits units have in this comp beyond the set data's (a 合奏 group's units: collab.plan)."""
     counts: dict[str, int] = {}
     for uid in dict.fromkeys(unit_ids):
-        for t in lk.unit_traits(uid):
+        for t in dict.fromkeys(lk.unit_traits(uid) + list((extra or {}).get(uid) or [])):
             counts[t] = counts.get(t, 0) + 1
     out = []
     listed = [t for t in blitz_traits or [] if isinstance(t, dict) and t.get("id")]
@@ -810,6 +812,123 @@ def _academy_card(c: Comp, setdata: SetData, metatft: dict[str, Any] | None, bli
     }
 
 
+NOTE_JAZZ = ("爵士乐多羁绊：在 9 人口里找激活羁绊最多的棋盘（从合奏的核心起逐个加弈子，每步留最好的 {beam} 个，再试着换一两个弈子；"
+             "不是穷举），唯一羁绊不算、合奏算；K/DA 按星级算，1–3 费按 2 星、4 费以上按 1 星（和 datatft 的羁绊工具一样）；"
+             "纹章放在没有这个羁绊的弈子身上；娑娜客串的乐队按能多开一个羁绊选（{bands}）；羁绊一样多时看爵士乐的加成，再看统计")
+NOTE_COLLAB_BUILDS = ("出装：这套没有攻略，主C、副C 和主坦各按他自己在所有阵容里的统计挑三件套（只算普通成装、至少 500 局），"
+                      "再按阵容的功能装规则过滤（和主坦的规则一样）")
+
+
+def _collab_card(key: str, groups: dict[str, Any] | None, setdata: SetData, metatft: dict[str, Any] | None,
+                 blitz: dict[str, Any] | None, lk: Lookup) -> dict[str, Any] | None:
+    """The card of a 合奏 group's comp (key "collab:<n>", ``collab.plan``): 娑娜 and the group's units, op.gg's Often added
+    and the fill to 9; the carries' builds by their own statistics through the comp's effect rules (``tanks.fit_comp``); the
+    group's op.gg numbers in ``stats`` and ``collab``. None for a group the list does not have."""
+    from .collab import JAZZ_BEAM, THIN_BOARDS, VIEW_LABEL, group_of, guest_bands, jazz_plan, parse_key, plan
+    from .tanks import TANK_ITEMS, fit_comp, tank_build
+
+    parsed = parse_key(key, lk)
+    if parsed is None:
+        return None
+    no, slots = parsed
+    g = group_of(groups, no)
+    if g is None:
+        return None
+    unit_items = (metatft or {}).get("unit_items") if isinstance((metatft or {}).get("unit_items"), dict) else None
+    p = plan(g, groups, unit_items, lk) if slots is None else jazz_plan(g, groups, unit_items, lk, slots)  # type: ignore[arg-type]
+    if p is None:
+        return None
+    builds = {}
+    for uid in p["carries"]:
+        tb = tank_build(uid, unit_items, lk)
+        builds[uid] = list((tb or {}).get("items") or [])
+    rules, fitted = fit_comp([(u, builds.get(u, []), float(TANK_ITEMS if builds.get(u) else 0)) for u in p["units"]],
+                             p["carries"], unit_items, lk, "collab", main=p["carries"][0] if p["carries"] else None)
+    items = {u: list(fitted[u]["items"]) if u in fitted else builds.get(u, []) for u in p["units"]}
+    tnotes = {uid: f["tank"] for uid, f in fitted.items() if f["tank"] is not None}
+    held = [u for u in p["carries"] if items.get(u)]
+    units = [{**_unit_base(u, lk), "star": None, "core": u in p["core"], "carry": u in held, "items": [_item(i, lk) for i in items.get(u) or []],
+              "pos": None, "row": None, "col": None, "collab": u in g["units"] or u in p["holders"],
+              "why": ("core" if u in p["core"] else "often" if u in p["often"] else "jazz" if u in p.get("jazz_units", ()) else "fill")}
+             for u in p["units"]]
+    board = _place(units, held, {u for u in held if _tank_build(items[u], lk)}, blitz, lk)
+    v = (g.get("views") or {}).get(p["view"]["view"]) or {}
+    views = g.get("views") or {}
+    names = " · ".join(lk.unit_name(u) for u in p["members"])
+    notes = [NOTE_INFERRED, NOTE_COLLAB_BUILDS]
+    if p["unseen"]:
+        notes.insert(0, "没取到 op.gg 的合奏统计：这套按程序自带的名单拼，没有局数和名次")
+    jz = p.get("jazz")
+    if jz is not None:
+        notes.insert(0, NOTE_JAZZ.format(beam=JAZZ_BEAM, bands="、".join(lk.trait_name(b) for b in guest_bands(lk, p["holders"]))))
+    ex = {"no": no, "label": p["view"]["label"], "view": p["view"]["view"], "why": p["view"]["why"], "thin": p["view"]["thin"],
+          "boards": v.get("boards"), "avg": v.get("avg"), "top4": v.get("top4"), "win": v.get("win"), "grade": v.get("grade"),
+          "group_boards": g.get("boards"), "source": groups.get("source"), "date": groups.get("updated"), "patch": groups.get("patch"),
+          "fetched_at": groups.get("fetched_at"),
+          "group": [{**_unit_base(u, lk), "share": ((v.get("members") or {}).get(u) or {}).get("share"),
+                     "avg": ((v.get("members") or {}).get(u) or {}).get("avg"), "on": u in p["members"]}
+                    for u in sorted(g["units"], key=lambda u: -(((v.get("members") or {}).get(u) or {}).get("share") or 0))],
+          "often": [{**_unit_base(o["unit"], lk), "share": o.get("share"), "avg": o.get("avg"), "on": o["unit"] in p["often"]}
+                    for o in v.get("often") or [] if o.get("unit") in lk.champs],
+          "fill": [_unit_base(u, lk) for u in p["fill"]],
+          "views": {k: {x: views[k].get(x) for x in ("boards", "avg", "top4", "win", "grade")} for k in ("tier1", "tier2") if k in views},
+          "labels": {k: VIEW_LABEL[k] for k in ("tier1", "tier2")}, "thin_boards": THIN_BOARDS,
+          "jazz": _jazz_part(jz, lk) if jz is not None else None}
+    return {
+        "key": f"collab:{no}" if jz is None else key,
+        "source": "collab",
+        "id": str(no),
+        "name": f"合奏 #{no} · {names}" if jz is None else f"合奏 #{no} · 爵士乐多羁绊",
+        "patch": groups.get("patch") or "",
+        "stats": {"avg_place": v.get("avg"), "top4": v.get("top4"), "win": v.get("win"), "games": v.get("boards"), "pick_rate": v.get("share"),
+                  "tier": None, "source": "op.gg"},
+        "board": board,
+        "units": units,
+        "traits": _traits(p["units"], None, lk, p["extra_traits"]),
+        "carries": [{**_unit_base(u, lk), "star": None, "items": [{**_item(i, lk), "core": False, "improvement": None} for i in items[u]],
+                     "alternatives": _alternatives(u, items[u], [], metatft, lk, rules), "metatft_builds": [],
+                     **_tank_part(tnotes.get(u), lk), **_dropped_part(fitted.get(u), lk)}
+                    for u in sorted(held, key=lambda u: (_tank_build(items[u], lk), tnotes[u]["rank"] if u in tnotes else 99))],
+        "augments": _augments([], None, [], setdata),
+        "carousel": [],
+        "tempo": {"type": None, "label": None, "level_stage": {}, "level_rolling_gold": {}, "roll_level": None, "roll_stage": None, "source": None},
+        "lineups": [],
+        "metatft": None,
+        "academy": None,
+        "collab": ex,
+        "planner": _planner(p["units"], setdata),
+        "notes": notes,
+    }
+
+
+def _jazz_part(jz: dict[str, Any], lk: Lookup) -> dict[str, Any]:
+    """The card's ``collab.jazz``: what the 爵士乐 board opens and why, and whether the statistics put it first
+    (``collab.jazz_plan``'s ``jazz``)."""
+    from .collab import JAZZ_TIE
+
+    emblems = [{"trait": e["trait"], "name": lk.trait_name(e["trait"]), "unit": e["unit"], "unit_name": lk.unit_name(e["unit"])}
+               for e in jz["emblems"]]
+    rate = jz.get("rate")
+    names = "、".join(f"{e['name']}纹章" for e in emblems) or "没有放得下的纹章"
+    why = f"放上{names}，9 人口开 {jz['active']} 个羁绊（原来那套不放纹章开 {jz['base']['active']} 个）"
+    if rate:
+        why += (f"；爵士乐 {jz['count']} 个（{jz['tier']} 档）：每个激活的羁绊给全队 {rate[0]:g}% 生命值、{rate[1]:g}% 伤害增幅，"
+                f"共 +{jz['hp']:g}% 生命值、+{jz['amp']:g}% 伤害增幅")
+    me, them = jz.get("place"), (jz.get("base") or {}).get("place")
+    if me is None or them is None:
+        rank = "没有弈子统计，比不出哪套更好"
+    elif jz["first"]:
+        rank = (f"首推：按统计（9 个弈子各自的均名，MetaTFT，不算娑娜）这套 {me:.2f}，原来那套 {them:.2f}，"
+                + ("这套更好" if me <= them else f"差 {me - them:.2f}，在 {JAZZ_TIE:g} 名以内，算上爵士乐的加成选这套"))
+    else:
+        rank = (f"不是首推：按统计（9 个弈子各自的均名，MetaTFT，不算娑娜）这套 {me:.2f}，原来那套 {them:.2f}，差 {me - them:.2f}"
+                f"（超过 {JAZZ_TIE:g} 名）；照样列出，多开的羁绊和爵士乐的加成统计里看不出")
+    return {"active": jz["active"], "traits": [{"id": x["trait"], "name": lk.trait_name(x["trait"]), "count": x["count"]} for x in jz["traits"]],
+            "count": jz["count"], "tier": jz["tier"], "rate": rate, "hp": jz["hp"], "amp": jz["amp"],
+            "band": {"id": jz["band"], "name": lk.trait_name(jz["band"])} if jz.get("band") else None,
+            "emblems": emblems, "place": me, "base": jz.get("base"), "first": bool(jz["first"]), "why": why, "rank": rank}
+
+
 UNLOCK_SENTENCE = re.compile(r"[^.。;；\n]*[Uu]nlock[^.。;；\n]*[.。;；]?")
 
 
@@ -905,8 +1024,10 @@ def comp_card(
     sheets: Sheets | None = None,
     blitz_raw: dict[str, dict[str, Any]] | None = None,
     comp_guides: dict[str, dict[str, Any]] | None = None,
+    collab: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """The card of one comp, or None when ``key`` names no comp in the given sources.
+    ``collab``: the 合奏 groups (``collab.group_list``) a "collab:<n>" key names (``_collab_card``).
 
     ``key``: a candidate key ("blitz:<id>", "metatft:<id>", as in the panel's comps block, or
     "academy:<sheet comp id>"), or a bare Blitz id / slug, MetaTFT id or sheet comp id.
@@ -918,7 +1039,7 @@ def comp_card(
     Output (JSON-serializable; names in the set data's display language; every ``icon`` is a panel
     URL that answers a placeholder tile when the icon is not cached)::
 
-        {key, source: "blitz"|"metatft"|"academy", id, name, patch,
+        {key, source: "blitz"|"metatft"|"academy"|"collab", id, name, patch,
          stats: {avg_place, top4, win, games, pick_rate, tier, source},
          board: {rows: 4, cols: 7, front_row: 0, shifted_rows: [1, 3], source,
                  cells: [[unit id | None] * 7] * 4 | None},   # cells[row][col]; row 0 = front
@@ -940,14 +1061,24 @@ def comp_card(
          level_ups: {final, levels, capped, note},   # levelling past the final board (``level_ups``)
          notes: [Chinese strings: where the board comes from, what is missing]}
 
-    An Academy card also has ``blitz_similar`` (the Blitz key with the most units in common, or None).
+    An Academy card also has ``blitz_similar`` (the Blitz key with the most units in common, or None). A 合奏 card (source
+    "collab") has ``collab``: {no, label ("3 合奏" | "5 合奏"), view, why, thin, boards, avg, top4, win, grade, group_boards,
+    source, date, patch, group: [{id, name, share, avg, on}], often: [...], fill: [...], views: {tier1, tier2}} (op.gg's).
     """
-    found = resolve(key, blitz, metatft, sheets)
+    lk = Lookup(setdata)
+    if str(key or "").startswith("collab:"):
+        found: tuple[str, Any] | None = ("collab", None)
+    else:
+        found = resolve(key, blitz, metatft, sheets)
     if found is None:
         return None
     kind, comp = found
-    lk = Lookup(setdata)
-    if kind == "blitz":
+    if kind == "collab":
+        c = _collab_card(str(key), collab, setdata, metatft, blitz, lk)
+        if c is None:
+            return None
+        card = c
+    elif kind == "blitz":
         card = _blitz_card(comp, setdata, metatft, sheets, blitz_raw, lk, comp_guides)
     elif kind == "metatft":
         card = _metatft_card(comp, setdata, metatft, sheets, lk, comp_guides, blitz)

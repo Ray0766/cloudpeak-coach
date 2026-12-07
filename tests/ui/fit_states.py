@@ -23,12 +23,17 @@ from typing import Any
 NAMES = ("nogame", "nogame_pins", "carousel", "offer_open", "offer_reroll", "armory", "planning_blitz", "planning_tank", "planning_meta", "combat",
          "out", "stale",
          "stress", "stress_offer", "unread", "offer_unread", "carousel_unread", "said_open", "said_switched", "said_behind",
-         "said_close_variant", "said_close", "picked", "picked_offer")
+         "said_close_variant", "said_close", "picked", "picked_offer", "collab_pick", "collab", "collab_jazz")
 # three augments picked (羁绊天梯 among them: its block on; no augment pick ahead: the card's augment row off), a hero
 # augment and a crown that hand over a unit, an emblem and an item (situation.py, comps.augment_grants)
 PICKED = ("DA_TraitLadder", "DA_Sett19_HeroAugment", "DA_19_HeartsteelCrown", "DA_Slammin", "DA_CheatCode")  # the last two ask
 # something each round / goal: 现在's task lines and the strip's 任务 row (cloudpeak/quests.py)
 # the augment offer with 羁绊天梯 picked before (``picked_offer``: its block a fourth panel under the three cards)
+# 合奏 (cloudpeak/collab.py): ``collab_pick`` one unit of COLLAB_GROUP clicked (the groups that have it listed),
+# ``collab`` COLLAB_GROUP chosen (its block's 看合奏阵容卡; fit_check's act "collab-card" opens its card), ``collab_jazz``
+# the same with a Spatula and a Frying Pan on the bench (emblems to make: the block's 看爵士乐多羁绊卡, act "collab-jazz"). The groups are
+# fixed for the set: #8 is the one the round-34 report names (天才 · 玛尔扎哈's 玛尔扎哈 is in it), else the first
+COLLAB_GROUP = 8
 # the line about the target (view.status) in each form: 方向未定 with a comp a margin better, just switched (and close),
 # behind, close around one main carry, close around two: (the target's value minus its first alternative's, rounds that
 # alternative led, nothing of my board sunk in the target, switched from another comp, one main carry)
@@ -79,6 +84,7 @@ def load() -> tuple[dict[str, Any], Any]:
     from cloudpeak.state import build_state
     from cloudpeak.stats import salt_for_reading, unit_alias_map
     from cloudpeak.tanks import applied
+    from cloudpeak.collab import Choice, current as collab_current
 
     salt_for_reading()  # the fit check reads the home's data and leaves it as it was, as the demo does
     cfg = load_config()
@@ -96,6 +102,7 @@ def load() -> tuple[dict[str, Any], Any]:
     applied(bundle, blitz, setdata)  # main tanks built by their statistics, as the demo and live
     guides = load_comp_guides(queue=queue_for(setdata.channel)) if bundle is not None else None
     blitz_raw = load_blitz_raw(set_key)
+    collab_groups = collab_current(set_key)  # op.gg's cached groups, else the bundled list
     dead = demo.demo_match(setdata, alias)
     alive = demo.alive_match(dead)  # as the demo shows it: the player back in a planning round
     huds = demo.demo_huds() or [HudState(stage="3-2", gold=30, level=5, xp=[6, 20], hp=80)]
@@ -116,7 +123,8 @@ def load() -> tuple[dict[str, Any], Any]:
                 "confidence": 0.9, "source": "screen", "stage": hud.stage}
 
     def make(match: Any, tracker: Any, plan: list[str], vision: dict[str, Any] | None = None, screens: dict[str, bool] | None = None,
-             capture: dict[str, Any] | None = None, picks: list[dict[str, Any]] | None = None, fresh: bool = False) -> dict[str, Any]:
+             capture: dict[str, Any] | None = None, picks: list[dict[str, Any]] | None = None, fresh: bool = False,
+             collab: dict[str, Any] | None = None) -> dict[str, Any]:
         """One state. ``fresh``: built by a panel of its own, which has seen nothing before (the states share one, which
         holds its target from one build to the next, as in a game)."""
         tracker = copy.deepcopy(tracker)
@@ -132,7 +140,8 @@ def load() -> tuple[dict[str, Any], Any]:
         inp = PanelInput(setdata=setdata, sheets=cache.get(), bundle=bundle, blitz=blitz, match=match, hud=hud, offer_hud=hud,
                          plan=[p for p in plan if p.startswith("lock:")] + [p for p in plan if not p.startswith("lock:")],
                          offer=tracker.snapshot(), vision=copy.deepcopy(vision or {}), screens=screens or {}, picks=list(picks or []),
-                         comp_guides=guides, blitz_raw=blitz_raw)
+                         comp_guides=guides, blitz_raw=blitz_raw, collab_groups=collab_groups,
+                         collab=collab if collab is not None else Choice().view(collab_groups))
         blocks = (Panel() if fresh else panel).build(inp)
         blocks.pop("_ms", None)
         decorate_offer_cards(state, blocks["recommend"], blocks["augments"], bundle)
@@ -346,6 +355,15 @@ def load() -> tuple[dict[str, Any], Any]:
             return make(alive, trackers["none"], ["lock:" + pins["tank"]], vision={"bench": bench_two})
         if name == "planning_meta":
             return make(alive, trackers["none"], [])
+        if name in ("collab_pick", "collab", "collab_jazz"):
+            nos = [g["no"] for g in (collab_groups or {}).get("groups") or []]
+            no = COLLAB_GROUP if COLLAB_GROUP in nos else (nos or [None])[0]
+            c = Choice()
+            if no is not None:
+                g = next(g for g in collab_groups["groups"] if g["no"] == no)
+                c.act({"units": [g["units"][3 if len(g["units"]) > 3 else 0]]} if name == "collab_pick" else {"group": no}, collab_groups)
+            return make(alive, trackers["none"], [pins["placed"]], vision={"bench": bench_craft if name == "collab_jazz" else bench_two},
+                        collab=c.view(collab_groups))
         if name == "picked":
             return make(alive, trackers["none"], [], vision={"bench": bench_two}, picks=[{"id": a} for a in PICKED])
         if name == "picked_offer":

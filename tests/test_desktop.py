@@ -492,7 +492,7 @@ def test_the_tray_imports_a_friends_pack_and_opens_the_panel_with_it(tmp_path, m
     app.pick_file = lambda: str(pack)
     assert app.import_pack() is True
     assert (app.data_dir / "ext/blitz/bundle-19.json").exists() and app.phase == "ready" and monitors[-1].started == 1
-    assert app.pack["state"] == "done" and "16 个文件、2 行统计" in app.view()["pack"]["text"]
+    assert app.pack["state"] == "done" and "17 个文件、2 行统计" in app.view()["pack"]["text"]
     # again, with the panel up: it closes for the import and opens again
     assert app.import_pack(pack) is True and monitors[0].stopped == 1 and monitors[-1].started == 1 and app.phase == "ready"
     # a pack of another set: said, nothing changes, the panel stays

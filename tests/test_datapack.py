@@ -42,6 +42,8 @@ def _data(root: Path) -> Path:
     _write(root, "ext/metatft/comps-1100.json.x1y2.tmp")
     _write(root, "ext/blitz/bundle-19.json")
     _write(root, "ext/blitz/raw-19.json")
+    _write(root, "ext/opgg/collab-19.json")
+    _write(root, "ext/opgg/collab-18.json")
     _write(root, "ext/icons/index.json")
     _write(root, "ext/icons/items/DA_Item.png", b"\x89PNG")
     _write(root, "ext/icons/champions/DA_Ahri19.png", b"\x89PNG")
@@ -73,12 +75,12 @@ def test_a_pack_holds_the_sets_fetched_data_for_the_channel_and_none_of_the_play
         "sets/19/setdata.json", "ext/academy/19/augments.yaml", "ext/academy/19/comps.yaml", "ext/academy/state-19.json",
         "ext/metatft/comps-1100.json", "ext/metatft/units-1100.json", "ext/metatft/items-1100.json", "ext/metatft/augment-tiers-1100.json",
         "ext/metatft/comp-augment-tiers-1100.json", "ext/metatft/unit-items-1100-DA_Ahri19.json", "ext/metatft/bundle-19.json",
-        "ext/blitz/bundle-19.json", "ext/blitz/raw-19.json", "ext/icons/index.json", "ext/icons/items/DA_Item.png",
+        "ext/blitz/bundle-19.json", "ext/blitz/raw-19.json", "ext/opgg/collab-19.json", "ext/icons/index.json", "ext/icons/items/DA_Item.png",
         "ext/icons/champions/DA_Ahri19.png", dp.MANIFEST, dp.ROWS}
     assert sorted(map(tuple, rows)) == sorted([_row(), _row(kind="unit", key2="")])  # this set and channel only, no games
     assert manifest["set"] == "19" and manifest["channel"] == "latest" and manifest["format"] == dp.FORMAT and manifest["rows"] == 2
     assert manifest["files"]["ext/metatft/comps-1100.json"] == OLD
-    assert res["files"] == 16 and res["rows"] == 2
+    assert res["files"] == 17 and res["rows"] == 2
     assert not list((tmp_path / "out").glob("*.tmp"))
     with pytest.raises(dp.PackError, match="还没有第 20 赛季的数据"):
         dp.export_pack(tmp_path / "out" / "q.zip", "20", "latest", data)
@@ -94,7 +96,7 @@ def test_an_import_puts_the_data_in_keeps_each_files_time_and_replaces_only_the_
     db.conn.commit()
     db.close()
     res = dp.import_pack(pack, "19", "latest", friend)
-    assert res["files"] == 16 and res["rows"] == 2 and res["version"]
+    assert res["files"] == 17 and res["rows"] == 2 and res["version"]
     assert json.loads((friend / "sets/19/setdata.json").read_text(encoding="utf-8"))["set_key"] == "19"
     assert (friend / "ext/icons/items/DA_Item.png").read_bytes() == b"\x89PNG"
     assert abs((friend / "ext/metatft/comps-1100.json").stat().st_mtime - OLD) < 1  # as old as the fetch: refreshed when due
@@ -152,8 +154,9 @@ def test_a_file_that_is_not_a_pack_is_said_so(tmp_path):
 
 
 def test_the_names_a_pack_may_hold():
-    ok = ["sets/19/setdata.json", "ext/metatft/unit-items-1100-DA_Ahri19.json", "ext/icons/hud/gold.png", "ext/blitz/raw-19.json"]
-    no = ["sets/18/setdata.json", "ext/metatft/unit-items-pbe-DA_Ahri19.json", "ext/icons/../../x.png", "ext/icons/items/../a.png",
+    ok = ["sets/19/setdata.json", "ext/metatft/unit-items-1100-DA_Ahri19.json", "ext/icons/hud/gold.png", "ext/blitz/raw-19.json",
+          "ext/opgg/collab-19.json"]
+    no = ["sets/18/setdata.json", "ext/opgg/collab-18.json", "ext/opgg/other-19.json", "ext/opgg/collab-19.json.tmp", "ext/metatft/unit-items-pbe-DA_Ahri19.json", "ext/icons/../../x.png", "ext/icons/items/../a.png",
           "ext\\icons\\items\\a.png", "/sets/19/setdata.json", "ext/academy/19/backup/1/comps.yaml", "logs/app.log", "plan.json",
           "layouts.json"]
     assert all(dp.allowed(n, "19", "latest") for n in ok)

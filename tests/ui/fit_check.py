@@ -77,7 +77,9 @@ GAME_RUNS = ({"page": "/", "state": "picked", "name": "game-table", "act": "tabl
              {"page": "/", "state": "picked", "name": "game-table-pick", "act": "table-pick"},
              {"page": "/#cards", "state": "planning_blitz", "name": "game-cards"},
              {"page": "/#cards", "state": "planning_blitz", "name": "game-unit", "act": "unit-items"},
-             {"page": "/#/units", "state": "planning_blitz", "name": "game-units"})
+             {"page": "/#/units", "state": "planning_blitz", "name": "game-units"},
+             {"page": "/", "state": "collab", "name": "game-collab-card", "act": "collab-card"},
+             {"page": "/", "state": "collab_jazz", "name": "game-collab-jazz", "act": "collab-jazz"})
 # the content pages (pages.js): each list, a comp opened on each tab and a unit opened (acts "comp-*", "unit-open")
 PAGE_RUNS = ({"page": "/#/comps", "state": "nogame", "name": "pages-comps"},
              {"page": "/#/comps", "state": "nogame", "name": "pages-comp-units", "act": "comp-units"},

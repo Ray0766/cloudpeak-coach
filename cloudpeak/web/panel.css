@@ -1044,3 +1044,22 @@ table.opp .units { display: flex; gap: 2px; flex-wrap: nowrap; overflow: hidden;
   .full .slot .tag { font-size: 12px; text-align: center; }
   .full .alt-faces .face.s36 { width: 32px; height: 32px; }
 }
+
+/* 合奏 (app.js collabPanel): the units to click, the groups left, the chosen group (sizes and colours decorative) */
+.collab-pick { display: flex; flex-wrap: wrap; gap: 3px; }
+.collab-unit { padding: 1px; border: 2px solid transparent; border-radius: 6px; background: none; cursor: pointer; line-height: 0; }
+.collab-unit.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.collab-list { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
+.collab-row { display: flex; align-items: center; gap: 8px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel-2); color: inherit; font: inherit; cursor: pointer; text-align: left; min-width: 0; }
+.collab-row:hover { border-color: var(--accent); }
+.collab-no { font-weight: 700; min-width: 2.2em; }
+.collab-faces { display: inline-flex; flex-wrap: wrap; gap: 2px; align-items: center; }
+.collab-faces .collab-holder { margin-left: 6px; }
+.collab-avg { margin-left: auto; font-size: 13px; }
+.collab-chosen { margin-bottom: 4px; }
+.collab-nums { font-size: 14px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.collab-note { font-size: 13px; }
+.collab-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.collab-src { font-size: 12px; margin-left: auto; }
+.collab-sub .collab-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }

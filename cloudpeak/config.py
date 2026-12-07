@@ -229,6 +229,9 @@ DEFAULTS: dict[str, Any] = {
     # region / rank are tried first and fall back to WORLD / ALL when Blitz has nothing for them
     # (on 2026-11-24 only WORLD / ALL had data, also for the live set); refresh_hours 0 = off
     "blitz": {"refresh_hours": 6, "patch": "auto", "region": "WORLD", "rank": "ALL", "mode": "NORMAL"},
+    # op.gg's 合奏 groups and their numbers (data/ext/opgg/collab-<set>.json, cloudpeak.collab): refreshed in the background
+    # once older than this, as blitz; 0 = only `collab` / setup download them (the list bundled with the program stands in)
+    "collab": {"refresh_hours": 6},
     # Screen readers beyond the HUD (cloudpeak.vision), run by the live loop when no offer is on screen.
     # Each keeps its last result; the costs are 1080p medians from the readers' measurements.
     "vision": {

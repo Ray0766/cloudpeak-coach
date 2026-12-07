@@ -41,6 +41,7 @@ def test_loopback_stays_reachable():
 
 def test_a_monitor_refreshes_each_source_by_its_refresh_hours_and_never_at_zero(tmp_path, monkeypatch):
     import cloudpeak.blitz as blitz
+    import cloudpeak.collab as collab
     import cloudpeak.extstats as ext
     import cloudpeak.importers as importers
 
@@ -53,14 +54,17 @@ def test_a_monitor_refreshes_each_source_by_its_refresh_hours_and_never_at_zero(
     monkeypatch.setattr(blitz, "sync_blitz", lambda *a, **k: calls.append("blitz") or {"comps": [], "query": {}, "metatft_linked": 0, "note": ""})
     monkeypatch.setattr(importers, "last_checked", lambda set_key, state_dir=None: 0.0)
     monkeypatch.setattr(importers, "refresh_academy", lambda *a, **k: calls.append("academy"))
+    monkeypatch.setattr(collab, "load_collab", lambda set_key, cache_dir=None: None)
+    monkeypatch.setattr(collab, "sync_collab", lambda *a, **k: calls.append("collab") or {"set_key": "19", "groups": [{"no": 1, "units": ["x"]}]})
     mon, _ = make_monitor(tmp_path, monkeypatch)
-    assert [mon.cfg[k]["refresh_hours"] for k in ("ext", "blitz", "sheets")] == [0, 0, 0]  # the suite's defaults (conftest)
-    mon.load_stats_bundle(), mon.load_blitz_bundle(), mon.check_sheets()
-    assert mon._bundle_thread is None and mon._blitz_thread is None and mon._sheets_thread is None and calls == []
-    for source in ("ext", "blitz", "sheets"):
+    assert [mon.cfg[k]["refresh_hours"] for k in ("ext", "blitz", "sheets", "collab")] == [0, 0, 0, 0]  # the suite's defaults (conftest)
+    mon.load_stats_bundle(), mon.load_blitz_bundle(), mon.check_sheets(), mon.load_collab_bundle()
+    assert mon._bundle_thread is None and mon._blitz_thread is None and mon._sheets_thread is None and mon._collab_thread is None
+    assert calls == []
+    for source in ("ext", "blitz", "sheets", "collab"):
         mon.cfg[source]["refresh_hours"] = 6
-    mon.load_stats_bundle(), mon.load_blitz_bundle(), mon.check_sheets()
-    for thread in (mon._bundle_thread, mon._blitz_thread, mon._sheets_thread):
+    mon.load_stats_bundle(), mon.load_blitz_bundle(), mon.check_sheets(), mon.load_collab_bundle()
+    for thread in (mon._bundle_thread, mon._blitz_thread, mon._sheets_thread, mon._collab_thread):
         thread.join(5)
-    assert sorted(calls) == ["academy", "blitz", "metatft"]
-    assert mon._sync["state"] == mon._blitz_sync["state"] == mon._sheets_sync["state"] == "ok"
+    assert sorted(calls) == ["academy", "blitz", "collab", "metatft"]
+    assert mon._sync["state"] == mon._blitz_sync["state"] == mon._sheets_sync["state"] == mon._collab_sync["state"] == "ok"

@@ -51,6 +51,7 @@ from .readings import (AUGMENT_FROM, BY_KEY, Observation, ReadingHealth, game_ob
                        reader_observation, round_on_screen, stage_tuple)
 from .recommend import PurchaseTracker
 from .plan import LOCK_PREFIX, PlanStore
+from .collab import Choice
 from .state import build_state
 from .stats import unit_alias_map
 from .winutil import find_game_window, visible_fraction
@@ -262,6 +263,17 @@ class LiveMonitor:
         self._next_blitz_check = 0.0
         self._blitz_failures = 0  # consecutive failed refreshes (backoff)
         self._blitz_retry_at = 0.0  # no refresh before this time after a failure
+        # 合奏 (cloudpeak.collab): op.gg's groups and numbers, refreshed as the Blitz comps (collab.refresh_hours, backing off
+        # after a failure, the last copy kept); the groups the panel goes by (op.gg's, else the list bundled with the program)
+        # and this game's group as the player gave it on the panel (cleared when the next game starts)
+        self.collab_bundle: dict[str, Any] | None = None
+        self.collab_groups: dict[str, Any] | None = None
+        self.collab_choice = Choice()
+        self._collab_thread: threading.Thread | None = None
+        self._collab_sync: dict[str, Any] = {"state": "idle", "error": None, "at": None}
+        self._next_collab_check = 0.0
+        self._collab_failures = 0
+        self._collab_retry_at = 0.0
         self._errors: dict[str, tuple[str, float]] = {}  # where -> (last error, when written)
         self._sheets_thread: threading.Thread | None = None
         self._sheets_sync: dict[str, Any] = {"state": "idle", "error": None, "at": None}  # TFT Academy re-import
@@ -366,6 +378,7 @@ class LiveMonitor:
         self._safe(self.load_stats_bundle, "stats_load")
         self._safe(self.check_sheets, "sheets_check")
         self._safe(self.load_blitz_bundle, "blitz_load")
+        self._safe(self.load_collab_bundle, "collab_load")
         self._safe(self.backfill_games, "backfill")
         self._safe(self.load_icons, "icons")
         self._safe(self.republish, "publish")
@@ -424,6 +437,8 @@ class LiveMonitor:
                 self.check_sheets()
             if time.time() >= self._next_blitz_check:
                 self.load_blitz_bundle()
+            if time.time() >= self._next_collab_check:
+                self.load_collab_bundle()
         except Exception as exc:
             self._error("refresh", exc)
         try:
@@ -962,6 +977,61 @@ class LiveMonitor:
             self._blitz_sync = state
         self._safe(self.republish, "publish")
 
+    def load_collab_bundle(self) -> None:
+        """Load op.gg's cached 合奏 groups (else the list bundled with the program); refresh them in the background when
+        missing or older than collab.refresh_hours. A failed refresh keeps them (as the Blitz comps)."""
+        from .collab import group_list, load_collab
+
+        self._next_collab_check = time.time() + BUNDLE_RECHECK_S
+        hours = float((self.cfg.get("collab") or {}).get("refresh_hours", 6) or 0)
+        if self._collab_thread and self._collab_thread.is_alive():
+            return
+        bundle = load_collab(self.setdata.set_key)
+        groups = group_list(self.setdata.set_key, bundle)
+        with self._lock:
+            self.collab_bundle, self.collab_groups = bundle, groups
+        try:
+            age = time.time() - float((bundle or {}).get("fetched_at") or 0)
+        except (TypeError, ValueError):
+            age = float("inf")
+        if hours > 0 and (bundle is None or age > hours * 3600) and time.time() >= self._collab_retry_at:
+            self._collab_thread = threading.Thread(target=self._refresh_collab, name="cloudpeak-collab", daemon=True)
+            self._collab_thread.start()
+
+    def _refresh_collab(self) -> None:
+        from .collab import CollabError, group_list, sync_collab
+
+        with self._lock:
+            self._collab_sync = {"state": "running", "error": None, "at": time.time()}
+        state: dict[str, Any]
+        try:
+            bundle = sync_collab(self.setdata, log=lambda m: None)
+            with self._lock:
+                self.collab_bundle, self.collab_groups = bundle, group_list(self.setdata.set_key, bundle)
+            self.timeline.write("collab_sync", groups=len(bundle["groups"]), patch=bundle.get("patch"), updated=bundle.get("updated"),
+                                check=bundle.get("check"))
+            state = {"state": "ok", "error": None, "at": time.time()}
+            self._collab_failures, self._collab_retry_at = 0, 0.0
+        except Exception as exc:  # keep the last groups, show the problem, retry later (backing off)
+            self.timeline.write("error", where="collab_sync", error=repr(exc))
+            msg = str(exc) if isinstance(exc, CollabError) else f"{type(exc).__name__}: {exc}"
+            self._collab_failures += 1
+            wait = min(BUNDLE_RECHECK_S * 2 ** (self._collab_failures - 1), BLITZ_BACKOFF_MAX_S)
+            self._collab_retry_at = time.time() + wait
+            state = {"state": "error", "error": msg[:200], "at": time.time(), "retry_at": round(self._collab_retry_at)}
+        with self._lock:
+            self._collab_sync = state
+        self._safe(self.republish, "publish")
+
+    def collab_act(self, body: dict[str, Any]) -> dict[str, Any]:
+        """A 合奏 action from the panel (``collab.Choice.act``: raises ValueError for a bad one); the state is built again."""
+        with self._lock:
+            groups = self.collab_groups
+        view = self.collab_choice.act(body, groups)
+        self.timeline.write("collab_pick", game_id=self.match.game_id, seen=view["seen"], chosen=view["chosen"], auto=view["auto"])
+        self._safe(self.republish, "publish")
+        return view
+
     def check_sheets(self) -> None:
         """Re-import the TFT Academy lists in the background when the last check is older than
         sheets.refresh_hours. The panel picks the new YAML up through ``get_sheets``."""
@@ -1112,6 +1182,7 @@ class LiveMonitor:
             self._foe_marks = {}
             self._out_since = None
             self._hud_missed, self._partial = False, (None, 0)
+        self.collab_choice.new_game(game_id)  # a group chosen in the game before is cleared once this one starts
         if self.strip is not None:
             self.strip.new_game()
 
@@ -1595,6 +1666,8 @@ class LiveMonitor:
                 comp_guides=self._try("comp_guides", lambda: self._comp_guides(bundle)),
                 blitz_raw=self._try("blitz_raw", lambda: load_blitz_raw(self.setdata.set_key)),
                 gold=self._try("gold_input", lambda: self._gold_input(now)),
+                collab_groups=self.collab_groups,
+                collab=self._try("collab", lambda: self.collab_choice.view(self.collab_groups)),
             )
             blocks = self.panel.build(inp, on_error=self._error)
             self._try("gold_said", self._write_gold_said)
@@ -1620,6 +1693,8 @@ class LiveMonitor:
                 "comps": len(blitz_d.get("comps") or []),
                 "fetched_at": blitz_d.get("fetched_at"),
             }
+            content["collab_sync"] = {**self._collab_sync, "fetched_at": (self.collab_bundle or {}).get("fetched_at"),
+                                      "source": (self.collab_groups or {}).get("source")}
             content["advice_enabled"] = self._show_advice
             content["advice"] = self._advice if self._show_advice else None
             content["readings"] = self._readings_summary(time.time())  # which readings this game has not given (None: all fine)
