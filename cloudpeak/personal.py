@@ -27,12 +27,12 @@ from __future__ import annotations
 
 import json
 import math
-import sqlite3
 from pathlib import Path
 from typing import Any, Iterable
 
 from .games import latest_records, valid_placement
 from .models import SetData
+from .stats import open_readonly
 
 # A comp counts as "the same" when the shared units are at least half of the larger unit list:
 # the same rule and threshold blitz.link_metatft uses (cloudpeak/blitz.py:44).
@@ -51,10 +51,6 @@ PLACEMENT_SD = math.sqrt((8 ** 2 - 1) / 12)
 FLAG_Z = 2.0
 # The lobby-wide average placement (every lobby has places 1..8).
 FIELD_AVG = 4.5
-
-
-def _ro(db_path: Path) -> sqlite3.Connection:
-    return sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True)
 
 
 def _last_final_records(index_path: Path) -> list[dict[str, Any]]:
@@ -93,7 +89,7 @@ def load_my_games(db_path: Path | None, index_path: Path | None, alias: dict[str
             "set": row.get("set"),
         }
     if db_path and Path(db_path).exists():
-        conn = _ro(db_path)
+        conn = open_readonly(db_path)
         try:
             rows = conn.execute(
                 "SELECT p.match_id, p.player, p.placement, m.set_key, m.queue, m.ranked FROM players p "
@@ -128,7 +124,7 @@ def load_field_stats(db_path: Path | None, set_key: str | None, source: str | No
     Without ``source`` the source with the most rows for the set is used (``metatft-pbe`` on the PBE)."""
     if not db_path or not Path(db_path).exists():
         return None
-    conn = _ro(db_path)
+    conn = open_readonly(db_path)
     try:
         where, args = "kind IN ('unit','item')", []
         if set_key:

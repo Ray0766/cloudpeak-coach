@@ -9,7 +9,7 @@
 const SLOT3 = ['左', '中', '右'];
 // What this page expects of the server (server.API): a server sending a smaller number with its state, or none, is an older
 // running program than these pages (the pages are files on disk, the program a process started before they changed)
-const PAGE_API = 3;
+const PAGE_API = 4;
 const LOCK_PREFIX = 'lock:';
 const ICONS_EVERY_MS = 300000;  // the cached-icon list is fetched again this often (after an "icons sync")
 // levelling labels in one wording: Blitz types (fast_9, roll_6), MetaTFT labels (Fast 9, Lvl 7), the server's (速 9)
@@ -22,7 +22,7 @@ const VERB_TONE = { 'D牌': 'roll', '梭哈': 'allin', '慢搜': 'roll', '花钱
 const T = {
   state: null,          // the last state from the server
   view: {},             // state.view
-  connected: false,     // the event stream is open
+  connected: false,     // received a valid snapshot since the last disconnect
   plan: [],             // pins + at most one "lock:<key>"
   icons: { champions: new Set(), items: new Set(), augments: new Set(), armory_items: new Set() },
   iconsKey: '',
@@ -274,6 +274,7 @@ function collectNames(state) {
 // ------------------------------------------------------------ phase and freshness
 
 function phaseOf(state) {
+  if (state?.live_enabled === false) return 'none';
   const v = (state || {}).view || {};
   return v.phase || ((state || {}).match ? 'planning' : 'none');
 }
@@ -291,6 +292,7 @@ function staleReason(state) {
   if (!T.connected) return '数据停了：和面板的连接断了，重连中';
   const cap = (state || {}).capture || {};
   if (!inGame(phaseOf(state))) return null;
+  if (cap.read_error) return '数据停了：截图或识别失败，正在重试';
   if (cap.window === false) return '数据停了：找不到游戏窗口';
   if (cap.visible === false) return '数据停了：游戏画面被挡住或最小化';
   if (cap.black === true) return '数据停了：游戏画面是黑的';
@@ -328,8 +330,10 @@ function staleLine(reason, since) {
 
 // the state without the loop's heartbeat: what a page compares to know whether to draw again
 function drawKey(state) {
-  const cap = (state || {}).capture;
-  return cap && 'tick_at' in cap ? Object.assign({}, state, { capture: Object.assign({}, cap, { tick_at: null }) }) : state;
+  // Both timestamps advance on a heartbeat. Keep the original for stall detection and other timers.
+  const { ts, capture, ...data } = state || {};
+  if (capture) data.capture = { ...capture, tick_at: undefined };
+  return data;
 }
 
 // ------------------------------------------------------------ plan: pins and the in-game lock
@@ -341,34 +345,68 @@ async function postJSON(url, body) {
   return { ok: r.ok, status: r.status, data: data || {} };
 }
 
-async function savePlan(next) {
-  try {
-    const r = await postJSON('/api/plan', { comps: next });
-    if (!r.ok) return false;
-    T.plan = Array.isArray(r.data.comps) ? r.data.comps : [];
-    redraw();
-    return true;
-  } catch (e) { return false; }  // the stale bar already shows connection problems
+// The API replaces the whole list. Apply each click to the last confirmed plan, even if two clicks
+// arrived before the first reply. A lock stays separate from the ordered pre-game pins.
+let pendingPlan = Promise.resolve();
+let noticeTimer;
+
+function planNotice(text, transient = true) {
+  const notice = $('plan-status');
+  if (!notice) return;
+  clearTimeout(noticeTimer);
+  notice.textContent = text;
+  notice.hidden = !text;
+  if (text && transient) noticeTimer = setTimeout(() => { notice.hidden = true; }, 6000);
 }
 
-function planPins() { return T.plan.filter((x) => !String(x).startsWith(LOCK_PREFIX)); }
+async function writePlan(change) {
+  const next = change(T.plan);
+  if (!next) return false;
+  if (next.length === T.plan.length && next.every((x, i) => T.plan[i] === x)) return true;
+  planNotice('正在保存阵容…', false);
+  try {
+    const r = await postJSON('/api/plan', { comps: next });
+    if (!r.ok || !Array.isArray(r.data.comps)) {
+      planNotice('阵容保存失败，' + (r.data.error || '请重试'));
+      return false;
+    }
+    T.plan = r.data.comps;
+    const complete = next.every((id) => T.plan.includes(id));
+    planNotice(complete ? '' : '部分阵容已不在当前数据中，已按可用阵容更新');
+    redraw();
+    return complete;
+  } catch (e) { planNotice('未收到保存结果，请在面板重新连接后核对阵容'); return false; }
+}
+
+function savePlan(change) {
+  pendingPlan = pendingPlan.then(() => writePlan(change));
+  return pendingPlan;
+}
+
+function planPins(plan = T.plan) { return plan.filter((x) => !String(x).startsWith(LOCK_PREFIX)); }
+
+function firstPin(id) {
+  return savePlan((plan) => planPins(plan).includes(id) ? [id, ...plan.filter((x) => x !== id)] : null);
+}
 
 // The plan holds the pre-game pins plus at most one "lock:<key>": the comp locked in this game (the server
 // clears it when the next game starts). A lock replaces the old lock and never touches the pins.
-function setTarget(key) { return savePlan(planPins().concat([LOCK_PREFIX + key])); }
+function setTarget(key) { return savePlan((plan) => planPins(plan).concat([LOCK_PREFIX + key])); }
 
 // unlock: an in-game lock goes (the first pin, else the suggestion, takes over); a pinned target is taken
 // off the pins (its button says 取消置顶)
 function unpinTarget(t) {
-  if (t.lock === 'game') return savePlan(planPins());
-  const pins = planPins();
+  if (t.lock === 'game') return savePlan(planPins);
   const ids = [t.key, t.id, t.blitz_id, t.metatft_id, t.academy_id].filter(Boolean);
-  let next = pins.filter((x) => !ids.includes(x));
-  if (next.length === pins.length) next = pins.slice(1);
-  return savePlan(next);
+  return savePlan((plan) => plan.filter((x) => !ids.includes(x)));
 }
 
-function togglePin(id) { return savePlan(T.plan.includes(id) ? T.plan.filter((x) => x !== id) : T.plan.concat([id])); }
+function togglePin(id, ids = [id]) {
+  const matches = (x) => x === id || ids.includes(x);
+  const remove = planPins().some(matches);
+  return savePlan((plan) => remove ? plan.filter((x) => !matches(x)) :
+    plan.some(matches) ? plan : [...planPins(plan), id, ...plan.filter((x) => x.startsWith(LOCK_PREFIX))]);
+}
 
 async function copyText(text, status) {
   try {
@@ -504,29 +542,77 @@ function noteRouteMissing() {
 
 function connect() {
   const es = new EventSource('/api/events');
+  let retry = false;
+  function disconnected() {
+    T.connected = false;
+    if (!T.state) {
+      const box = document.querySelector('.s-idle, #app .phase');
+      if (box) box.textContent = '面板连接中断，正在重试…';
+    }
+    redraw();
+  }
   es.addEventListener('state', (ev) => {
     let msg;
-    try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    try { msg = JSON.parse(ev.data); } catch (e) { disconnected(); return; }
+    if (!msg || !msg.state || typeof msg.state !== 'object' || Array.isArray(msg.state)) { disconnected(); return; }
     T.connected = true;
     T.api = isNum(msg.api) ? msg.api : 0;
-    onState(msg.state || {});
+    onState(msg.state);
   });
-  es.addEventListener('open', () => { T.connected = true; redraw(); });
-  es.addEventListener('error', () => { T.connected = false; redraw(); });
+  es.addEventListener('error', () => {
+    disconnected();
+    // Browser retries CONNECTING itself. A terminal error (e.g. panel still starting) needs a new stream.
+    if (es.readyState === EventSource.CLOSED && !retry) {
+      retry = true;
+      setTimeout(connect, 3000);
+    }
+  });
 }
 
-async function start(render, opts) {
+function start(render) {
   T.render = render;
-  const o = opts || {};
-  if (o.plan) {
-    try {
-      const r = await fetch('/api/plan');
-      if (r.ok) T.plan = ((await r.json()).comps) || [];
-    } catch (e) { /* the state carries the plan too */ }
-  }
-  await loadIcons();
+  // Every state already carries the plan. A slow icon cache must not hold up the first call.
+  connect();
+  loadIcons();
   setInterval(loadIcons, ICONS_EVERY_MS);
   setInterval(redraw, 3000);  // a stalled loop sends nothing: the stale check runs on its own (a page redraws only on a change)
-  if (o.before) await o.before();
-  connect();
+}
+
+// All catalog surfaces use the same vocabulary. A group is a changing roster, never a ranked end board.
+const NICKNAMES = {
+  '娑娜':'琴女 琴妈 sona', '萨勒芬妮':'萨勒芬妮 歌姬 粉毛 seraphine', '阿狸':'狐狸 狐狸精 ahri',
+  '蒙多医生':'蒙多 mundo', '史密奇':'老鼠 史密奇 smeech', '崔丝塔娜':'小炮', '格雷福斯':'男枪',
+  '格温':'剪刀妹', '凯尔':'天使', '蕾欧娜':'日女 曙光', '奇亚娜':'琪亚娜 元素女皇', '贾克斯':'武器 武器大师',
+  '伊泽瑞尔':'ez 探险家', '拉克丝':'光辉', '崔斯特':'卡牌 卡牌大师 tf', '迦娜':'风女', '金克丝':'金克斯 暴走萝莉',
+  '塔莉垭':'岩雀', '阿利斯塔':'牛头', '瑟提':'腕豪', '伊莉丝':'蜘蛛', '伊芙琳':'寡妇', '斯维因':'乌鸦',
+  '李青':'盲僧 瞎子', '佛耶戈':'破败王', '孙悟空':'猴子 悟空', '弗拉基米尔':'吸血鬼', '吉格斯':'炸弹人',
+  '卡蜜尔':'青钢影', '奈德丽':'豹女', '纳什男爵':'大龙 男爵', '莫德凯撒':'铁男', '薇恩':'vn 暗夜猎手',
+  '内瑟斯':'狗头', '艾希':'寒冰', '厄运小姐':'女枪 mf', '雷克顿':'鳄鱼', '希瓦娜':'龙女', '塔里克':'宝石',
+  '玛尔扎哈':'蚂蚱', '古拉加斯':'酒桶', '悠米':'猫咪 猫', '凯南':'凯南 电耗子', '扎克':'扎克 绿皮',
+  '约里克':'掘墓', '卢锡安':'卢仙 圣枪游侠', '卡尔萨斯':'死歌', '厄斐琉斯':'月男', '努努和威朗普':'努努 雪人',
+  '珠光护手':'法爆', '灭世者的死亡之帽':'帽子', '巨龙之爪':'龙牙', '蓝霸符':'蓝buff 蓝霸服', '朔极之矛':'青龙刀',
+  '鬼索的狂暴之刃':'羊刀', '荆棘背心':'反甲', '狂徒铠甲':'狂徒', '石像鬼石板甲':'石像鬼 板甲',
+  '大天使之杖':'大天使', '莫雷洛秘典':'鬼书', '海克斯科技枪刃':'科技枪', '最后的轻语':'轻语',
+};
+function queryKey(v) {
+  return String(v || '').toLowerCase().replace(/[\s·/_#.-]/g, '').replace(/十七/g, '17').replace(/九五/g, '95');
+}
+function nameMatches(x, text) {
+  const q = queryKey(text);
+  const name = typeof x === 'string' ? x : x?.name;
+  const id = typeof x === 'object' ? String(x?.id || '').replace(/^DA_(19_)?|19$/g, '') : '';
+  return !!q && [name, id, ...(NICKNAMES[name] || '').split(' ')].some(s => queryKey(s).includes(q));
+}
+function matchComp(c, text) {
+  const tags = [c.name, c.original, c.key, c.style, c.levelling, c.emblem?.name, ...(c.tags || []),
+    ...(c.units || []), ...(c.traits || []), ...(c.variants || []).map(v => v.name)];
+  return String(text || '').trim().split(/\s+/).filter(Boolean).every(t => tags.some(x => nameMatches(x, t)));
+}
+function catalogRows(d) {
+  return (d?.trends || []).concat(d?.featured || [], d?.comps || [], d?.variants || [], d?.sheet || []);
+}
+function dataRevision(st) {
+  const set = st?.set || {};
+  return JSON.stringify([set.key, st?.live_enabled, set.sheets_updated, set.sheets_status, st?.sheets_sync?.revision,
+    st?.rank_sync?.fetched_at, st?.blitz?.fetched_at, st?.recommend?.fetched_at, st?.collab_sync?.fetched_at]);
 }

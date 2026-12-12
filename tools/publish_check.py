@@ -6,12 +6,17 @@ Run it from the checkout (standard library only, nothing is written, nothing is 
     .venv\\Scripts\\python.exe tools\\publish_check.py --ref <branch>  another branch or commit, read with git
     .venv\\Scripts\\python.exe tools\\publish_check.py --worktree      the files on disk a commit of everything would carry
     .venv\\Scripts\\python.exe tools\\publish_check.py --private-from <checkout>   names and ids from another checkout
+    .venv\\Scripts\\python.exe tools\\publish_check.py --public-baseline <40-hex-commit>   review existing name collisions
     .venv\\Scripts\\python.exe tools\\publish_check.py --no-private    only the checks that need no private data
     .venv\\Scripts\\python.exe tools\\publish_check.py --no-commits    only the files, not the commits that carry them
 
 Exit status: 0 nothing found, 1 findings, 2 could not run. Each finding is "path:line: kind: what"; a private
 value (a player's name, a game id, a PUUID) and an e-mail address are never printed, only where they are and of
 what kind.
+
+Only use --public-baseline after verifying that the given ancestor's files are already public. The check
+cannot verify publication offline. It discounts only player-name hits on unchanged lines at the same path,
+without an increase in copies of the line. Paths, game ids, PUUIDs, public checks and commit checks stay strict.
 
 A push carries the commits as well as the files: with a ref (not --worktree, not --no-commits) every commit
 reachable from it is checked too (``commit_findings``), because a new public repository receives them all:
@@ -31,7 +36,7 @@ What is checked in every published file (``public_findings``):
 * outside-path   a path through the user's home folder (the USERPROFILE / HOMEPATH / HOME variables, a tilde)
 * machine-name   this machine's name (COMPUTERNAME / HOSTNAME), when it is set
 * email          an e-mail address, except example / test / invalid domains and noreply addresses
-* binary         a file with a NUL byte or an image / archive / database extension (ALLOWED_BINARY: none)
+* binary         a file with a NUL byte or an image / archive / database extension, except hash-checked original art
 * embedded-image an image written into a text file (base64 PNG / JPEG / GIF / WebP, a data:image URL, a bytes
                  literal or a hex string that starts with an image's signature and goes on for 60 bytes or more)
 * local-data     anything under data/ or logs/, or config.yaml: this machine's data, never the project's
@@ -55,18 +60,24 @@ read the list of files too (--list).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Iterable
 
-# Binary files the project made itself and may publish (path -> why). None today: the screen readers' templates
-# come from the client's icons at setup, never from the repository.
-ALLOWED_BINARY: dict[str, str] = {}
+# Original observatory landscapes made for this project. Pin the bytes too, so an unrelated picture
+# (in particular a game capture) replacing either asset is still reported.
+ALLOWED_BINARY = {
+    "cloudpeak/web/summit-dawn.webp": "bfb04c52787f9d5e76e8f92a1f0eae76ed5df95478cbc6c7b87785c3e0bda1c3",
+    "cloudpeak/web/summit-night.webp": "07e4e91b966daf3167225737108ac406426ce9f89fb5743112e6800330827f91",
+}
 BINARY_EXT = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico", ".tif", ".tiff", ".dds", ".tex", ".psd",
               ".zip", ".7z", ".rar", ".gz", ".db", ".sqlite", ".sqlite3", ".onnx", ".pt", ".npy", ".npz", ".pkl",
               ".exe", ".dll", ".pyd", ".mp4", ".webm", ".wav", ".mp3", ".ogg"}
@@ -211,8 +222,8 @@ def public_findings(files: Iterable[tuple[str, bytes]], machine: str | None = No
         if name.lower() in AGENT_NAMES or any(part.lower() in AGENT_DIRS for part in path.split("/")[:-1]):
             found.append(Finding(path, 0, "agent-file", "an agent's or Claude Code's own file"))
         if is_binary(path, data):
-            if path not in ALLOWED_BINARY:
-                found.append(Finding(path, 0, "binary", f"{len(data)} bytes, not in ALLOWED_BINARY (an image cut from the game must not go out)"))
+            if path not in ALLOWED_BINARY or hashlib.sha256(data).hexdigest() != ALLOWED_BINARY[path]:
+                found.append(Finding(path, 0, "binary", f"{len(data)} bytes, no matching entry in ALLOWED_BINARY (an image cut from the game must not go out)"))
             continue
         lines = _lines(data)
         data_file = Path(path).suffix.lower() in DATA_EXT
@@ -408,7 +419,34 @@ def path_masks(paths: Iterable[str], private: Private) -> dict[str, str]:
     return {p: _masked(p, hits) for p in paths if (hits := _hits(p, patterns))}
 
 
-def private_findings(files: Iterable[tuple[str, bytes]], private: Private, paths: bool = True) -> list[Finding]:
+@dataclass
+class PublicBaseline:
+    files: dict[str, bytes]
+    reviewed: list[Finding] = field(default_factory=list)
+
+    def retained_lines(self, path: str, data: bytes) -> set[int]:
+        """Current line numbers aligned with identical old lines. Compare literal UTF-8, allowing Windows Git EOLs."""
+        previous = self.files.get(path)
+        if previous is None or is_binary(path, previous):
+            return set()
+
+        def lines(blob: bytes) -> list[str]:
+            return [s.replace("\r\n", "\n") for s in blob.decode("utf-8").splitlines(keepends=True)]
+
+        try:
+            old, new = lines(previous), lines(data)
+        except UnicodeDecodeError:
+            return set()  # replacement characters could hide a changed byte
+        if old == new:
+            return set(range(1, len(new) + 1))
+        # If another copy was inserted, a diff cannot reliably tell which one is new. Flag all copies.
+        increased = Counter(new) - Counter(old)
+        return {j + 1 for block in SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
+                for j in range(block.b, block.b + block.size) if new[j] not in increased}
+
+
+def private_findings(files: Iterable[tuple[str, bytes]], private: Private, paths: bool = True,
+                     baseline: PublicBaseline | None = None) -> list[Finding]:
     """The private values in each file's lines and, with ``paths``, in the file's path (line 0); a path that
     holds one is reported masked, here and in every other finding of that file."""
     found: list[Finding] = []
@@ -422,11 +460,19 @@ def private_findings(files: Iterable[tuple[str, bytes]], private: Private, paths
                 found.append(Finding(shown, 0, kind, PRIVATE_WHAT[kind] + ", in the file's path"))
         if is_binary(path, data):
             continue
+        retained = None
         for no, text in enumerate(_lines(data), 1):
             kinds = {kind for _, _, kind in _hits(text, patterns)}
             for kind in PRIVATE_WHAT:
                 if kind in kinds:
-                    found.append(Finding(shown, no, kind, PRIVATE_WHAT[kind]))
+                    issue = Finding(shown, no, kind, PRIVATE_WHAT[kind])
+                    if kind == "player-name" and paths and baseline is not None:
+                        if retained is None:
+                            retained = baseline.retained_lines(path, data)
+                        if no in retained:
+                            baseline.reviewed.append(issue)
+                            continue
+                    found.append(issue)
     return found
 
 
@@ -458,6 +504,8 @@ def main(argv: list[str] | None = None) -> int:
     where.add_argument("--worktree", action="store_true", help="the files on disk a commit of everything would carry, instead of a commit")
     ap.add_argument("--private-from", metavar="CHECKOUT", action="append",
                     help="read logs/games and data/local_identity.json from here (default: --repo; may be given more than once)")
+    ap.add_argument("--public-baseline", metavar="COMMIT",
+                    help="full 40-digit SHA of an already public ancestor. Allow unchanged player-name lines only")
     ap.add_argument("--no-private", action="store_true", help="skip the checks that need the recorded games")
     ap.add_argument("--no-commits", action="store_true",
                     help="only the files, not the commits reachable from --ref (their e-mails and messages): for a "
@@ -467,6 +515,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         repo = Path(git(Path(args.repo), "rev-parse", "--show-toplevel").decode("utf-8").strip())
         ref = None if args.worktree else args.ref
+        baseline = None
+        if args.public_baseline is not None:
+            sha = args.public_baseline.lower()
+            if not re.fullmatch("[0-9a-f]{40}", sha) or git(repo, "cat-file", "-t", sha).strip() != b"commit":
+                raise RuntimeError("--public-baseline requires a full 40-digit commit id")
+            try:
+                git(repo, "merge-base", "--is-ancestor", sha, ref or "HEAD")
+            except RuntimeError as exc:
+                raise RuntimeError("--public-baseline must be an ancestor of the checked commit (HEAD for --worktree)") from exc
+            baseline = PublicBaseline(dict(published_files(repo, sha)))
         files = published_files(repo, ref)
         # a tree (a trial merge from git merge-tree) has files but no commits; a tag is peeled to its commit
         is_commit = ref is not None and git(repo, "cat-file", "-t", ref + "^{}").strip() == b"commit"
@@ -504,7 +562,12 @@ def main(argv: list[str] | None = None) -> int:
     machine = os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME")
     found = [Finding(masks.get(f.path, f.path), f.line, f.kind, f.what) for f in public_findings(files, machine)]
     if private is not None:
-        found += private_findings(files, private)
+        found += private_findings(files, private, baseline=baseline)
+        if baseline is not None:
+            print(f"public baseline {args.public_baseline}: {len(baseline.reviewed)} unchanged player-name lines")
+            if args.list:
+                for f in baseline.reviewed:
+                    print(f"  unchanged player-name: {f.path}:{f.line}")
     if rows is not None:
         found += commit_findings(rows, machine, private)
     for f in sorted(found, key=lambda f: (f.path, f.line, f.kind)):

@@ -277,6 +277,26 @@ def test_trait_augment_plays_its_trait_as_the_vertical_and_its_units_count_only_
             assert p["grants_need_trait"] == p["traits"][0] and p["comp"]["short"], aid
 
 
+def test_two_high_star_kda_units_on_a_guardian_board_do_not_make_kda_its_main_trait():
+    sd = setdata()
+    kda, guard = "DA_KDA19", "DA_Bodyguard19"
+    sd.trait_by_id()[kda].breakpoints = [3, 5, 7, 10, 13, 15, 21]
+    sd.champions.append(Champion(id="DA_Leona19", cost=4, traits=[guard, kda]))
+    side = kda_comps()[-1]
+    side["units"].extend([{"id": "DA_KSante19"}, {"id": "DA_Leona19"}])
+    side["trait_tiers"][kda] = 2
+    cons = augplay.comp_constraints(["DA_KDA19_StarPower"], sd)
+    assert augplay.comp_plays(side, kda, sd)  # active, but not a vertical
+    got = augplay.comp_satisfies(cons, side, sd)
+    assert not got["ok"] and got["missing_traits"] == [kda] and not got["granted_counts"]
+    # An explicitly named hybrid still qualifies. Without a name, a genuine K/DA board qualifies by its units.
+    hybrid = dict(side, name_traits=[guard, kda])
+    assert augplay.comp_satisfies(cons, hybrid, sd)["ok"]
+    main = dict(side, name_traits=[], units=[{"id": u} for u in ("DA_Lillia19", "DA_Leona19", "DA_Neeko19")])
+    assert set(augplay.comp_satisfies(cons, main, sd)["granted_counts"]) == {"DA_Lillia19", "DA_Neeko19"}
+    assert augplay.comp_plays(main, guard, sd, vertical=True)  # ordinary traits keep their tier rule
+
+
 def test_with_augment_units_counts_the_unit_as_held():
     held = Holdings(board_counts={}, ledger_counts={"DA_Kayn19": 1}, near=frozenset())
     out = augplay.with_augment_units(held, [{"augment": "DA_StarOfTheShow", "unit": "DA_Kayn19", "star_now": 2}])

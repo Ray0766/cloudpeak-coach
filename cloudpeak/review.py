@@ -403,9 +403,9 @@ def load_review(
 
     With ``db_path`` (stats.db, opened read-only) and/or ``bundle`` (MetaTFT) it also adds ``personal``
     (:func:`cloudpeak.personal.personal_state`)."""
-    from .games import GameRecorder
+    from .games import recorded_games
 
-    games = GameRecorder(out_dir=Path(games_dir)).games()
+    games = recorded_games(games_dir)
     snaps: dict[str, list[dict[str, Any]]] = {}
     ledgers: dict[str, dict[str, Any]] = {}
     for g in games:

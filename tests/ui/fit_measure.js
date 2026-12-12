@@ -269,7 +269,7 @@ const MEASURE = `(() => {
 // (job.profile when fit_check.py made one, else a new one in the temp folder) however it ends
 let RUN = null;
 
-(async () => {
+async function measure(sizes, runs) {
   RUN = await launch(job.edge, job.profile);
   const cdp = new CDP(RUN.url);
   RUN.cdp = cdp;
@@ -322,18 +322,18 @@ let RUN = null;
     })();
   })`);
   // the home page: its data drawn (or its error)
-  const homeReady = `(!document.querySelector('#app .home') || !!document.querySelector('.h-main .h-front, .h-main .h-list, .h-main .h-gallery, .h-main .block-error'))`
+  const homeReady = `(!document.querySelector('#app .home') || !!document.querySelector('.h-main .h-front, .h-main .h-list, .h-main .h-gallery, .h-main .block-error, .h-main .db-content > *'))`
     // the 阵容表 page: its portraits (the count comes with them) or its error
     + ` && (!document.querySelector('#app .home.v-comps') || !!document.querySelector('.h-main .h-count, .h-main .block-error'))`
     // a content page (pages.js): its data drawn (or its error)
     + ` && (!document.documentElement.classList.contains('pg-on') || !!document.querySelector('#pages .pg-ready, #pages .pg-msg.error'))`;
   let n = 0;
-  for (const [w, h, scale] of job.sizes) {
+  for (const [w, h, scale] of sizes) {
     const sizeName = w + 'x' + h + (scale !== 1 ? '@' + scale : '');
     await S('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: scale, mobile: w < 600 });
     // the colour scheme the pages follow (light / dark: the system's setting, prefers-color-scheme)
     if (job.scheme) await S('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: job.scheme }] });
-    for (const run of job.runs) {
+    for (const run of runs) {
       const shown = await (await fetch(job.base + '/__fit/show?name=' + encodeURIComponent(run.state), { method: 'POST' })).json();
       runErrors = [];
       const loaded = new Promise((resolve) => {
@@ -390,8 +390,23 @@ let RUN = null;
     }
   }
   await shutdown(RUN);
-  process.stdout.write(JSON.stringify({ results }) + '\n');
-  setTimeout(() => process.exit(0), 200);
+  RUN = null;
+  return results;
+}
+
+(async () => {
+  // On this machine a single browser session ended without a report after 48-50 large screenshots.
+  // Run every page in order, with a fresh browser per batch. Split sizes first, then a large list
+  // of pages at a single size.
+  const results = [];
+  const limit = 32;
+  const step = Math.max(1, Math.floor(limit / Math.max(1, job.runs.length)));
+  for (let i = 0; i < job.sizes.length; i += step) {
+    for (let j = 0; j < job.runs.length; j += limit) {
+      results.push(...await measure(job.sizes.slice(i, i + step), job.runs.slice(j, j + limit)));
+    }
+  }
+  process.stdout.write(JSON.stringify({ results }) + '\n', () => process.exit(0));
 })().catch(async (e) => {
   process.stderr.write(String(e && e.stack || e) + '\n');
   await shutdown(RUN).catch(() => {});

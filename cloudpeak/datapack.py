@@ -8,6 +8,7 @@ What is in it, and nothing else:
     ext/academy/<set>/{augments,comps}.yaml    TFT Academy's lists, and ext/academy/state-<set>.json
     ext/metatft/<name>.json                    MetaTFT's documents for the channel's queue, and bundle-<set>.json
     ext/blitz/{bundle,raw}-<set>.json          Blitz's comps
+    ext/datatft/rank-<set>.json                DataTFT public standings (live channel only)
     ext/opgg/collab-<set>.json                 op.gg's 合奏 groups and their numbers (cloudpeak.collab)
     ext/icons/index.json, ext/icons/<kind>/<id>.png
     ext_stats.json                             MetaTFT's rows of the statistics database (stats.db: ext_stats)
@@ -68,6 +69,8 @@ def _source(channel: str) -> str:
 def allowed(name: str, set_key: str, channel: str) -> bool:
     """Whether ``name`` (a path in the pack, "/"-separated, relative to the data folder) is one a pack may hold."""
     k, q = re.escape(set_key), re.escape(_queue(channel))
+    if name.startswith("ext/datatft/"):
+        return channel == "latest" and set_key.isdecimal() and name == f"ext/datatft/rank-{set_key}.json"
     return any(re.fullmatch(p, name) for p in (
         rf"sets/{k}/setdata\.json",
         rf"ext/academy/{k}/(augments|comps)\.yaml",
@@ -83,7 +86,7 @@ def allowed(name: str, set_key: str, channel: str) -> bool:
 
 def pack_files(set_key: str, channel: str, data_dir: Path = DATA_DIR) -> list[str]:
     """The names of this data folder's files that go into a pack, sorted."""
-    roots = [f"sets/{set_key}", f"ext/academy/{set_key}", "ext/academy", "ext/metatft", "ext/blitz", "ext/opgg", "ext/icons"]
+    roots = [f"sets/{set_key}", f"ext/academy/{set_key}", "ext/academy", "ext/metatft", "ext/blitz", "ext/opgg", "ext/datatft", "ext/icons"]
     names: set[str] = set()
     for root in roots:
         base = data_dir / root
@@ -101,6 +104,7 @@ def pack_files(set_key: str, channel: str, data_dir: Path = DATA_DIR) -> list[st
 def export_pack(out: Path, set_key: str, channel: str, data_dir: Path = DATA_DIR, db_path: Path | None = None) -> dict[str, Any]:
     """Write the pack of ``set_key`` to ``out`` (through a temp file beside it). Returns what went in."""
     import sqlite3
+    from .stats import open_readonly
 
     names = pack_files(set_key, channel, data_dir)
     if f"sets/{set_key}/setdata.json" not in names:
@@ -108,7 +112,7 @@ def export_pack(out: Path, set_key: str, channel: str, data_dir: Path = DATA_DIR
     db = Path(db_path) if db_path is not None else data_dir / "stats.db"
     rows: list[list[Any]] = []
     if db.exists():
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        con = open_readonly(db)
         try:
             rows = [list(r) for r in con.execute(f"select {', '.join(ROW_COLUMNS)} from ext_stats where source = ? and set_key = ?",
                                                  (_source(channel), set_key))]

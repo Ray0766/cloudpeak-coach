@@ -53,9 +53,9 @@ def prop(selector, name, sheet="panel.css"):
 def test_in_a_game_nothing_scrolls_and_only_the_comps_table_may():
     assert prop("body.full", "overflow") == "hidden" and prop("#app", "overflow") == "hidden"
     assert prop(".col", "overflow") == "hidden" and prop(".ccard", "overflow") == "hidden"
-    assert prop(".ctable", "overflow-y") == "auto"
+    assert prop(".ct-body", "overflow-y", "comptable.css") == "auto"
     scrolls = [s for s, d in rules() if re.search(r"auto|scroll", d.get("overflow", "") + d.get("overflow-y", ""))]
-    assert scrolls == [".ctable"], scrolls
+    assert scrolls == [], scrolls
 
 
 def test_long_text_is_cut_on_one_line_and_the_opponents_columns_are_sized():
@@ -108,7 +108,6 @@ def test_the_one_screen_size_is_the_same_in_the_page_and_the_stylesheet_and_smal
     assert block_prop(flow, ".full #app", "overflow") == "visible" and block_prop(flow, ".full .col", "overflow") == "visible"
     assert block_prop(flow, ".full .ccard", "overflow") == "visible" and block_prop(flow, ".full .ccard", "height") == "auto"
     assert block_prop(flow, ".full .cap-row", "flex-wrap") == "wrap" and block_prop(flow, ".full .cap-row", "overflow") == "visible"
-    assert block_prop(flow, ".full .ctable", "overflow") == "visible"
     flow_rules = next(rs for pre, rs in blocks() if pre == flow)
     cut = [s for s, d in flow_rules if d.get("overflow") in ("hidden", "clip")]
     scrolls = [s for s, d in flow_rules if re.search(r"auto|scroll", d.get("overflow", "") + d.get("overflow-x", "") + d.get("overflow-y", ""))]
@@ -355,7 +354,7 @@ def test_every_page_follows_the_systems_light_or_dark_setting_over_the_cloud_sum
     color-scheme light dark, data-theme light / dark force color-scheme; the colour tokens and the colours written in
     place are light-dark(LIGHT, DARK), so they follow it; the tokens that are images (the 云巅 picture, the sky, the
     gradients) take their light value under :root[data-theme="light"] and, on auto, under the light media query - never
-    under the media query alone. The background is the 云巅 picture: an inline SVG (no image file), veiled on a game page."""
+    under the media query alone. Only the two local paintings can load. The game view veils the scene."""
     app = _css("app.css")
     assert "color-scheme: light dark" in app
     assert ':root[data-theme="dark"] { color-scheme: dark; }' in app and ':root[data-theme="light"] { color-scheme: light; }' in app
@@ -367,9 +366,12 @@ def test_every_page_follows_the_systems_light_or_dark_setting_over_the_cloud_sum
                 assert all(':root:not([data-theme="dark"])' in s for s, _ in _parse(body)), (sheet, body[:80])
     toks = re.search(r":root \{([^}]*)\}", app).group(1)
     assert all("light-dark(" in ln for ln in toks.split(";") if re.match(r"\s*--app-(text|muted|gold|panel|line|ring|field|good|bad|bar-bg|surface|scrim|veil):", ln))
-    art = re.search(r"--app-art:\s*url\(\"data:image/svg\+xml;utf8,(<svg.*?</svg>)\"\)", app)
-    assert art and art.group(1).count("<path") >= 4  # drawn in place: the ridge, the summit, the clouds
-    assert "url(" not in re.sub(r"url\(\"data:image/svg\+xml[^\"]*\"\)|url\(%23\w+\)", "", app)  # no other image
+    night, day = ('url("/static/summit-' + key + '.webp")' for key in ("night", "dawn"))
+    assert re.findall(r"url\([^)]*\)", app) == [night, day, day]
+    assert "--app-art: " + night in toks
+    assert any("--app-art: " + day in b for b in forced)
+    assert block_prop('(prefers-color-scheme: light)', ':root:not([data-theme="dark"])', '--app-art', 'app.css') == day
+    assert "var(--app-landscape)" in toks and "var(--app-lobby-bg)" in _css("home.css")
     tokens = re.search(r":root \{([^}]*)\}", _css("panel.css")).group(1)
     assert all("light-dark(" in line for line in tokens.split(";") if re.match(r"\s*--(bg|panel|line|text|muted|soft|gold|blue|green|red|orange|warn)\b", line))
     for sheet in ("panel.css", "home.css", "pages.css", "style.css", "strip.css", "comptable.css"):

@@ -344,11 +344,13 @@ def check_port(cfg: dict[str, Any], panel_answers: Callable[[str, int], bool] = 
     return Row("面板端口", BAD, f"{host}:{port} 被别的程序占着：关掉它，或在 config.yaml 写 server: {{port: 另一个端口}}")
 
 
-def run(cfg: dict[str, Any], set_key: str) -> list[Row]:
+def run(cfg: dict[str, Any], set_key: str, *, data_only: bool = False) -> list[Row]:
     rows = [check_python(), *check_packages()]
     setdata_row, setdata = check_setdata(set_key)
     rows += [setdata_row, check_sheets(set_key, setdata), check_metatft(set_key), check_blitz(set_key), check_icons(), check_edge(cfg)]
-    if not any(r.label == "依赖" and r.state == BAD for r in rows):  # the OCR engine needs the packages
+    if data_only:
+        rows.append(Row("实时辅助", INFO, "本次只检查数据与环境，未探测游戏窗口、截图或运行识别"))
+    elif not any(r.label == "依赖" and r.state == BAD for r in rows):  # the OCR engine needs the packages
         rows += [check_ocr(cfg), *check_capture(cfg), *check_game(cfg)]
     rows.append(check_port(cfg))
     return rows

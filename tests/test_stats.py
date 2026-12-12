@@ -1,8 +1,11 @@
 """Local stats store: ingest end-of-game boards and aggregate by unit and item."""
 
 import json
+import sqlite3
 
-from cloudpeak.stats import StatsDB, eog_players, ingest_eog_files, player_hash
+import pytest
+
+from cloudpeak.stats import StatsDB, eog_players, ingest_eog_files, open_readonly, player_hash
 
 ME = "5d0c6a3e-7f21-4b9e-9c42-0a1b2c3d4e5f"
 
@@ -15,6 +18,24 @@ def board(puuid, place, hp, units):
 def eog(game_id, players):
     return {"gameId": game_id, "queueType": "RANKED_TFT", "isRanked": True,
             "statsBlock": {"gameLengthSeconds": 2000, "setCoreName": "TFTSet19", "players": players}}
+
+
+def test_readonly_database_quotes_the_path_and_never_creates_or_writes(tmp_path):
+    path = tmp_path / "云顶 #1 %23" / "stats.db"
+    path.parent.mkdir()
+    with pytest.raises(sqlite3.OperationalError):
+        open_readonly(path)
+    assert not path.exists()
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE marker AS SELECT 42 AS n")
+    conn.close()
+    conn = open_readonly(path)
+    try:
+        assert conn.execute("SELECT n FROM marker").fetchone() == (42,)
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("DELETE FROM marker")
+    finally:
+        conn.close()
 
 
 def test_ingest_and_aggregate(tmp_path):

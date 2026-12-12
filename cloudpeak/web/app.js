@@ -20,14 +20,10 @@
 
 const OFFER_RECENT_MS = 90000;  // a closed offer's "这次选了？" stays this long
 const CARD_BACK_MS = 60000;     // an alternative's card goes back to the target's after this long untouched
-const TIER_ORDER = { S: 0, A: 1, B: 2, C: 3, D: 4, '?': 5 };
-const DIFFICULTY = { 1: '简单', 2: '中等', 3: '困难' };
 const CLASS_TONE = { tempo: 'orange', greed: 'green', mixed: 'blue', econ: 'gold' };
 const DEMO_PHASE = { idle: '空闲', offer_open: '三选一', offer_reroll: '刷新后', offer_closed: '刚选完' };
 const PHASE_NAME = { carousel: '选秀', offer: '海克斯三选一', armory: '军械库', planning: '备战', combat: '战斗', none: '局外', out: '已出局' };
 
-let sheets = null;
-let sheetsKey = '';
 let cardView = null;           // another comp's card in the card's place: {key, name, lock, card|loading|error, since, phase}
 const altCards = {};           // key -> card (/api/compcard) for the alternatives' unit rows
 const pickStatus = {};
@@ -478,13 +474,13 @@ function collabPanel(st) {
     if (cb.auto) p.body.appendChild(para('按你点的弈子只剩这一组，已自动定下', 'soft collab-note'));
     const jz = cb.jazz;  // with 转职 emblems in hand: the 爵士乐 board (Ray 2026-12-07)
     if (jz) {
-      p.body.appendChild(para('手上的纹章：' + (jz.emblems || []).map((s) => s.map((x) => x.name).join(' / ') + '纹章' + (s.length > 1 ? '（能合，选一个）' : '')).join('、'),
+      p.body.appendChild(para('手上的纹章：' + (jz.emblems || []).map((s) => s.map((x) => x.name).join(' / ') + '纹章' + (s.length > 1 ? '（能合，选一个）' : '')).join('、') + (jz.linked ? '，有共用散件，按卡上组合选' : ''),
         'soft collab-note'));
     }
     const acts = add(el('div', 'collab-acts'),
       btn('看合奏阵容卡', 'solid', () => actions.show(cb.key, '合奏 #' + g.no), '娑娜和这组合奏弈子，按 op.gg 的数字补到 9 人口'));
     if (jz) acts.appendChild(btn('看爵士乐多羁绊卡', 'solid', () => actions.show(jz.key, '合奏 #' + g.no + ' · 爵士乐'),
-      '带上爵士乐和手上的纹章，9 人口尽量多开羁绊；卡上写首推还是不是'));
+      '带上手里的纹章，9 人口尽量多开羁绊。统计足够时给出优先级'));
     acts.appendChild(btn('换一组', '', () => { collabAll = false; postCollab({ clear: true }); }, '清掉这局选的合奏组，重新点'));
     p.body.appendChild(acts);
     return p;
@@ -713,10 +709,14 @@ function oppPanel(st, compact) {
 
 // ------------------------------------------------------------ the card in the middle
 
+function offerExpired(lo) {
+  return !!lo && isNum(lo.closed_at) && Date.now() - lo.closed_at * 1000 > OFFER_RECENT_MS;
+}
+
 function closedOfferPrompt(st) {
   const lo = st.last_offer;
   if (!lo || !(lo.options || []).length || st.offer) return null;
-  if (isNum(lo.closed_at) && Date.now() / 1000 - lo.closed_at > OFFER_RECENT_MS / 1000) return null;
+  if (offerExpired(lo)) return null;
   const ids = new Set(lo.options.map((o) => o.id));
   const picked = ((st.augments || {}).picks || []).find((p) => ids.has(p.id));
   if (picked) return null;
@@ -1006,119 +1006,6 @@ function offerLeft(st) {
   return col;
 }
 
-// ------------------------------------------------------------ no game
-
-function cnName(c) {
-  const traits = (c.traits || []).slice(0, 2).map((t) => String(t).replace(/^\d+\s*/, ''));
-  const parts = String(c.name || '').split(/\s*·\s*/).filter((x) => hasCJK(x));
-  return traits.concat(parts.filter((x) => !traits.includes(x))).join(' · ') || c.name || c.id;
-}
-
-function compRow(c, opts) {
-  const o = opts || {};
-  const row = el('div', 'crow' + (o.sel ? ' sel' : ''));
-  const h = add(el('div', 'h'), el('span', 'tier t-' + (c.tier === '?' ? 'q' : c.tier), c.tier === '?' ? '–' : c.tier), line(cnName(c), 'nm'));
-  add(h, add(el('span', 'acts'), btn('看卡', 'small ghost', () => showCard('academy:' + c.id, cnName(c))),
-    btn(o.pinned ? '取消置顶' : '置顶', 'small', () => togglePin(c.id))));
-  row.appendChild(h);
-  const sub = [];
-  const style = levelName(String(c.style || '').replace(/(\d)-Cost/gi, '$1 费'));
-  if (style && hasCJK(style)) sub.push(style);
-  if (c.difficulty) sub.push('难度 ' + (DIFFICULTY[c.difficulty] || c.difficulty));
-  if (sub.length) row.appendChild(line(sub.join(' · '), 'sub'));
-  const fs = el('div', 'faces cap-row');
-  (c.units || []).slice().sort((a, b) => (b.cost || 0) - (a.cost || 0)).forEach((u) => fs.appendChild(face(u.id, u.name, { cost: u.cost, size: o.faceSize || 28 })));
-  row.appendChild(fs);
-  return row;
-}
-
-function pinsPanel(st) {
-  const pins = planPins();
-  const byId = {};
-  ((sheets || {}).comps || []).forEach((c) => { byId[c.id] = c; });
-  const p = panel('pins', '赛前置顶', ref(pins.length ? '第一套 = 右边的阵容卡' : '阵容表里点「置顶」，每局按第一套算'));
-  if (!pins.length) return p;
-  const grid = el('div', 'pins');
-  const t = st.target || {};
-  pins.forEach((id, i) => {
-    if (byId[id]) { grid.appendChild(compRow(byId[id], { sel: i === 0, pinned: true })); return; }
-    const alt = (t.alternatives || []).find((a) => a.key === id);
-    const name = [t.key, t.id, t.blitz_id, t.metatft_id].includes(id) ? t.name : alt ? alt.name : id;
-    const row = el('div', 'crow' + (i === 0 ? ' sel' : ''));
-    add(row, add(el('div', 'h'), line(spaced(name), 'nm'), add(el('span', 'acts'), btn('看卡', 'small ghost', () => showCard(id, name)),
-      btn('取消置顶', 'small', () => togglePin(id)))));
-    grid.appendChild(row);
-  });
-  p.body.appendChild(grid);
-  return p;
-}
-
-// the comps table: built once (its search box keeps the focus), its list redrawn on a filter or a pin
-const table = { box: null, list: null, search: null, tier: null, count: null, key: '' };
-
-function tableBox() {
-  if (table.box) return table.box;
-  const p = panel('table', '阵容表', null, 'table-panel');
-  table.count = el('span', 'sec-right');
-  p.querySelector ? p.querySelector('.sec-head').insertBefore(table.count, p.querySelector('.fold-tag')) : p.firstChild.appendChild(table.count);
-  const tools = el('div', 'table-tools');
-  table.search = el('input');
-  table.search.type = 'search';
-  table.search.placeholder = '搜索阵容、棋子、羁绊';
-  table.search.autocomplete = 'off';
-  table.tier = el('select');
-  [['', '全部评级'], ['S', 'S'], ['A', 'A'], ['B', 'B'], ['C', 'C'], ['D', 'D'], ['?', '未评级']].forEach(([v, t]) => {
-    const o = el('option', '', t);
-    o.value = v;
-    table.tier.appendChild(o);
-  });
-  table.search.addEventListener('input', () => { table.key = ''; drawTable(); });
-  table.tier.addEventListener('change', () => { table.key = ''; drawTable(); });
-  add(tools, table.search, table.tier);
-  p.body.appendChild(tools);
-  table.list = el('div', 'ctable');
-  p.body.appendChild(table.list);
-  table.box = p;
-  return p;
-}
-
-function compMatches(c, text, tier) {
-  if (tier && c.tier !== tier) return false;
-  if (!text) return true;
-  return [c.name, cnName(c), c.id, c.style, (c.traits || []).join(' '), (c.units || []).map((u) => u.name).join(' ')].join(' ').toLowerCase().includes(text);
-}
-
-function drawTable() {
-  if (!table.box) return;
-  const comps = (sheets && sheets.comps) || [];
-  const text = (table.search.value || '').trim().toLowerCase();
-  const tier = table.tier.value;
-  const pins = planPins();
-  const key = JSON.stringify([comps.length, sheetsKey, text, tier, pins, T.iconsKey]);
-  if (key === table.key) return;
-  table.key = key;
-  clear(table.list);
-  const shown = comps.filter((c) => !pins.includes(c.id) && compMatches(c, text, tier))
-    .sort((a, b) => (TIER_ORDER[a.tier] ?? 6) - (TIER_ORDER[b.tier] ?? 6));
-  table.count.textContent = shown.length + ' / ' + comps.length + ' 套';
-  // how to get them is the server's (sheets.refetch): the command from source, the tray's 重新取数据 in the packaged app
-  if (!comps.length) table.list.appendChild(el('div', 'muted', '还没有阵容表' + (sheets && sheets.refetch ? '（' + sheets.refetch + '）' : '')));
-  shown.forEach((c) => table.list.appendChild(compRow(c, { faceSize: 26 })));
-  capRows(table.list);
-}
-
-async function loadSheets() {
-  try {
-    const r = await fetch('/api/sheets');
-    if (!r.ok) return;
-    sheets = await r.json();
-    const set = sheets.set || {};
-    sheetsKey = [set.key, set.sheets_updated, set.sheets_status].join('|');
-    table.key = '';
-    redraw();
-  } catch (e) { /* retried on the next state */ }
-}
-
 // ------------------------------------------------------------ top bar
 
 // ---- reading health (view.readings, from live's ReadingHealth): the screen readings this game has not given are
@@ -1173,7 +1060,7 @@ function topbar(st, phase) {
   }
   if (isNum((st.capture || {}).strip_small) && inGame(phase)) {  // a game window under 1080 lines: the strip shrinks with it
     status.push(chip('游戏窗口低于 1080p：游戏条最小字只有 ' + st.capture.strip_small + ' 像素', 'orange',
-      '游戏条只放在读屏避让区里，跟着游戏窗口等比缩小，不设下限（放大就会挡住三选一、已选海克斯和顶栏，屏幕截图时读屏也读不到那里）；把游戏分辨率调到 1920×1080 或以上才看得清'));
+      '游戏条跟着游戏窗口等比缩小，小屏会放大主要提示。扩大窗口范围会挡住三选一、已选海克斯和顶栏，屏幕截图时读屏也读不到这些区域。建议把游戏分辨率调到 1920×1080 或以上'));
   }
   if ((st.capture || {}).strip_over && inGame(phase)) {
     status.push(chip('游戏条盖住了读屏的地方：把 config.yaml 的 strip 调回默认', 'orange', '游戏条比避让区大或挪了位置：它盖住的画面当黑屏读，可能漏读'));
@@ -1271,8 +1158,8 @@ function render(st) {
   const m = onList ? 'nogame' : phase === 'offer' && ((st.offer || {}).options || []).length ? 'offer' : (game ? 'game' : 'nogame');
   const root = $('app');
   const key = JSON.stringify([drawKey(st), cardView && { k: cardView.key, l: !!cardView.loading, e: cardView.error || null }, T.plan, T.iconsKey, [...opened],
-    staleText, Object.keys(altCards).filter((k) => altCards[k]), sheetsKey, Object.values(pickStatus), navHash(), oldProgram()]);
-  if (memo.page === key && mode === m) { drawTable(); return; }
+    staleText, Object.keys(altCards).filter((k) => altCards[k]), offerExpired(st.last_offer), m === 'nogame' && Math.floor(Date.now() / 60000), Object.values(pickStatus), navHash(), oldProgram()]);
+  if (memo.page === key && mode === m) return;
   memo.page = key;
   mode = m;
   // one: the one-screen layout (ONE_SCREEN; the card keeps its builds beside its board there, panel.css)
@@ -1348,4 +1235,4 @@ if (typeof window !== 'undefined' && window.addEventListener) {
 document.addEventListener('click', () => { if (cardView) cardView.since = Date.now(); });
 setInterval(() => { if (cardView && Date.now() - cardView.since > CARD_BACK_MS) { cardView = null; redraw(); } }, 5000);
 
-start(render, { plan: true, before: loadSheets });
+start(render);

@@ -492,11 +492,18 @@ def style_of(comp: dict[str, Any]) -> str | None:
 def comp_plays(comp: dict[str, Any], trait: str, setdata: SetData, vertical: bool = False) -> bool:
     """The candidate plays ``trait``. ``vertical``: as its main trait, not on the side: named in the comp's name
     (``name_traits``), or at its second tier or higher (``trait_tiers``: 1 = the first breakpoint), or its units reach the
-    trait's second breakpoint. 护卫 · 贾克斯 plays K/DA at tier 1 (3 K/DA, a side trait): not K/DA's vertical; K/DA · 妮蔻
-    (tier 6) and K/DA · 卡莎 (tier 4) are. Without ``vertical``: the first breakpoint is enough."""
+    trait's second breakpoint. For star-based traits, a high tier can come from just two units. Unless the comp
+    names the trait, use its main traits by board membership. Without ``vertical``: the first breakpoint is enough."""
     tiers = comp.get("trait_tiers") or {}
     if trait in (comp.get("name_traits") or []):
         return True
+    if vertical:
+        from .collab import STAR_TRAITS
+        from .comps import main_traits
+
+        if trait in STAR_TRAITS.get(str(setdata.set_key), ()):
+            # 护卫 · 贾克斯 · 萨勒芬妮 reaches tier 2 K/DA with just 莉莉娅 and 蕾欧娜.
+            return trait in main_traits(comp, setdata)
     tier = tiers.get(trait)
     if isinstance(tier, int) and tier >= (2 if vertical else 1):
         return True

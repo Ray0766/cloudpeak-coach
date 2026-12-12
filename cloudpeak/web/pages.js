@@ -261,7 +261,7 @@
 
   function matches(text, ...names) {
     const q = lower(text).trim();
-    return !q || names.flat().some((n) => lower(n).includes(q));
+    return !q || names.flat(2).some((n) => lower(n).includes(q) || nameMatches(n, q));
   }
 
   // ------------------------------------------------------------ data
@@ -282,8 +282,11 @@
   async function load(route) {
     if (P.loading[route]) return;
     P.loading[route] = true;
+    const version = revision;
     try {
-      P.data[route] = await getJSON('/api/pages/' + route);
+      const result = await getJSON('/api/pages/' + route);
+      if (version !== revision) { P.loading[route] = false; load(route); return; }
+      P.data[route] = result;
       P.error[route] = null;
     } catch (e) {
       P.error[route] = String(e.message || e);
@@ -296,7 +299,9 @@
   async function loadDetail(key, url, redraw) {
     if (P.detail[key] && !P.detail[key].error) return;
     P.detail[key] = { loading: true };
-    try { P.detail[key] = await getJSON(url); } catch (e) { P.detail[key] = { error: String(e.message || e) }; }
+    const detail = P.detail;
+    try { detail[key] = await getJSON(url); } catch (e) { detail[key] = { error: String(e.message || e) }; }
+    if (detail !== P.detail) return;
     redraw();
   }
 
@@ -450,18 +455,16 @@
 
   function isPinned(c) { const pins = planPins(); return c.ids.some((id) => pins.includes(id)); }
 
-  async function togglePin(c, button) {
-    const pins = planPins();
-    const have = c.ids.filter((id) => pins.includes(id));
+  async function toggleCompPin(c, button) {
     button.disabled = true;
-    await savePlan(have.length ? T.plan.filter((x) => !have.includes(x)) : T.plan.concat([c.key]));
+    await togglePin(c.key, c.ids);
     button.disabled = false;
     refreshPins();
   }
 
   function pinButton(c) {
     const on = isPinned(c);
-    const b = btn(on ? '已置顶' : '置顶', 'app-btn' + (on ? ' solid' : ''), (ev) => { ev.stopPropagation(); togglePin(c, b); },
+    const b = btn(on ? '已置顶' : '置顶', 'app-btn' + (on ? ' solid' : ''), (ev) => { ev.stopPropagation(); toggleCompPin(c, b); },
       on ? '从赛前置顶里移除' : '加入赛前置顶（进游戏后优先推荐）');
     b.dataset.pin = c.key;
     return b;
@@ -485,7 +488,7 @@
   function compMatches(c, u) {
     if (u.tier && c.tier !== u.tier) return false;
     if (u.style && c.style !== u.style) return false;
-    return matches(u.text, c.name, c.units.map((x) => x.name), c.units.map((x) => x.items.map((i) => i.name)), c.traits.map((t) => t.name));
+    return matchComp(c, u.text) || matches(u.text, c.name, c.units.map((x) => x.name), c.units.map((x) => x.items.map((i) => i.name)), c.traits.map((t) => t.name));
   }
 
   // how the player gets the statistics an empty page lacks is the server's (pages.refetch): the command from source,
@@ -512,6 +515,12 @@
     const shown = listed(d, u);
     const count = el('div', 'app-count', shown.filter((c) => !c.of).length + ' / ' + d.comps.filter((c) => !c.of).length + ' 套');
     if (P.els.toolsRest) P.els.toolsRest.appendChild(count);
+    if (u.text.trim() && T.state?.live_enabled === false) {
+      const find = btn('在数据大厅搜索「' + u.text.slice(0, 28) + '」· 含攻略和独立变阵', 'app-btn', () => {
+        renderHome.findComp(u.text);
+      });
+      box.appendChild(find);
+    }
     if (!d.comps.length) { box.appendChild(msg('还没有阵容统计' + refetchSaid(d))); return; }
     if (!shown.length) { box.appendChild(msg('没有符合筛选的阵容')); return; }
     const list = el('div', 'pg-list');
@@ -997,5 +1006,13 @@
   let iconsKey = '';
   setInterval(() => { if (P.route && T.iconsKey !== iconsKey) { iconsKey = T.iconsKey; drawList(); } }, 500);
   iconsKey = T.iconsKey;
+  let revision = dataRevision(T.state);
+  setInterval(() => {
+    const current = dataRevision(T.state);
+    if (revision === current) return;
+    revision = current;
+    P.detail = {}; P.at = {};
+    if (P.route) load(P.route);
+  }, 1500);
   show();
 })();

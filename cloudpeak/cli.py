@@ -6,7 +6,7 @@
   blitz      download Blitz's comp guides (level stages, rolling gold, win conditions)
   collab     download op.gg's 合奏 (Collab) groups and their numbers (cloudpeak.collab)
   icons      sync: download the item / augment icons the screen readers compare with, and champion portraits
-  live       run the monitor and the panel (and the strip window over the game while a game is on)
+  live       run the panel, with game observation off until enabled on this machine
   app        the desktop app the installer carries (cloudpeak.desktop): a tray icon, the first run's fetch on a page,
              then what live runs, on app.port; no console output (logs/app.log when there is no console)
   strip      open | close the strip window by hand
@@ -135,7 +135,7 @@ def _serve(app, cfg: dict[str, Any], args: argparse.Namespace) -> None:
     from .server import serve_hosts
 
     serve_hosts(app, host, port)  # requests for another Host name (DNS rebinding) are refused
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=False)
 
 
 # --------------------------------------------------------------------- sync
@@ -250,7 +250,8 @@ def _coach_ask(cfg: dict[str, Any], setdata: SetData, alias: dict[str, str]):
 
 
 def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, cache: SheetsCache, on_plan_change,
-               get_bundles=None, augment_pick=None, anonymize: bool = False, get_collab=None, collab_act=None):
+               get_bundles=None, augment_pick=None, anonymize: bool = False, get_collab=None, collab_act=None, set_mode=None, refresh_data=None,
+               get_rank=None):
     """The web app. ``get_bundles() -> (MetaTFT bundle, Blitz bundle)``: the ones the panel uses (the
     plan accepts their comp ids, the review page compares with them); ``augment_pick``: see server.
     ``anonymize`` (the demo): the review page with synthetic player names and game ids, no screenshots.
@@ -266,6 +267,12 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
     from .state import sheets_payload
     from .stats import DB_PATH, unit_alias_map
 
+    from . import datatft
+
+    if get_rank is None:
+        # Read-only replay/test sessions have no background scheduler.
+        rank_cache = datatft.load_rank(setdata)
+        get_rank = lambda: rank_cache  # noqa: E731
     locales = tuple(cfg["set"]["locales"])
     alias = unit_alias_map(setdata)
     if get_bundles is None:
@@ -308,6 +315,18 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
             names.update(src=(bundle, blitz), cands=candidates(bundle, blitz, Lookup(setdata)))
         inp = PanelInput(setdata=setdata, sheets=cache.get(), bundle=bundle, blitz=blitz, blitz_raw=load_blitz_raw(set_key), comp_guides=guides,
                          collab_groups=get_collab())
+        from .featured import featured_card
+        from .variants import variant_card
+        if key.startswith("datatft:"):
+            from .trendcard import trend_card
+
+            return trend_card(inp, get_rank(), key)
+        if key.startswith("featured:"):
+            return featured_card(inp, key)
+        # Only the data catalog exposes every independent MetaTFT board. In a game the
+        # coach's selected Blitz counterpart and its board must stay identical.
+        if hub.snapshot()[1].get("live_enabled") is False:
+            return variant_card(inp, key, names["cands"])
         return card_for(inp, key, names["cands"])
 
     def collab_list() -> dict[str, Any]:  # GET /api/collab: every 合奏 group with its numbers, the picker's units
@@ -325,16 +344,45 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
         sheets = cache.get()
         # the objects themselves, compared by identity: an id alone can be reused by a new object once the old
         # one is freed (two bundle refreshes between two requests would answer the old bundle's page)
+        from .groupdata import group_rows
+        from .featured import featured_rows
+        from .variants import variant_rows
+
         src = home_memo.get("src")
-        if src is None or len(src) != 3 or any(a is not b for a, b in zip(src, (bundle, blitz, sheets))):
-            home_memo.update(src=(bundle, blitz, sheets), data=home_payload(setdata, sheets, bundle, blitz))
+        groups = get_collab()
+        rank = get_rank()
+        current = (bundle, blitz, sheets, groups, rank)
+        if src is None or any(a is not b for a, b in zip(src, current)):
+            data = home_payload(setdata, sheets, bundle, blitz)
+            data["featured"] = featured_rows(setdata)
+            data["variants"] = variant_rows(setdata, bundle, blitz, data["comps"])
+            data["groups"] = group_rows(setdata, bundle, groups)
+            data["fetched_at"]["opgg"] = (groups or {}).get("fetched_at")
+            data["meta_patch"] = (bundle or {}).get("unit_patch")
+            data["opgg_patch"] = (groups or {}).get("patch")
+            data["refreshable"] = refresh_data is not None
+            data["rank_available"] = datatft.supported(setdata)
+            data["trends"] = []
+            if rank:
+                from .trendcard import trend_rows
+
+                data["trends"] = trend_rows(setdata, rank)
+                data["fetched_at"]["datatft"] = rank["fetched_at"]
+                data["rank"] = datatft.metadata(rank, setdata.patch, data["meta_patch"], data["opgg_patch"])
+            home_memo.update(src=current, data=data)
         return home_memo["data"]
+
+    def allowed_pins():
+        from .featured import featured_rows
+
+        pins = comp_ids_for_plan(cache.get(), *get_bundles()) | {row["key"] for row in featured_rows(setdata)}
+        return pins | {f"datatft:{c['id']}" for c in (get_rank() or {}).get("rows", [])}
 
     app = create_app(
         hub=hub,
         plan=plan,
         get_sheets_payload=lambda: sheets_payload(setdata, cache.get(), locales),
-        valid_comp_ids=lambda: comp_ids_for_plan(cache.get(), *get_bundles()),
+        valid_comp_ids=allowed_pins,
         on_plan_change=on_plan_change,
         get_review=get_review,
         mark_review=lambda key, verdict: save_mark(key, verdict),
@@ -347,6 +395,7 @@ def _build_app(cfg: dict[str, Any], set_key: str, setdata: SetData, hub, plan, c
         layout_store=layouts,
         collab_list=collab_list,
         collab_act=collab_act,
+        set_mode=set_mode, refresh_data=refresh_data,
     )
     register_pages(app, PagesData(setdata, get_bundles, cache.get))  # the content pages (cloudpeak/pages_api.py)
     return app
@@ -364,12 +413,12 @@ def cmd_live(args: argparse.Namespace) -> None:
     _weights(cfg)
     set_key = _set_key(args, cfg)
     setdata = _require_setdata(set_key)
-    monitor, app = make_live(cfg, set_key, setdata, *_server_addr(cfg, args))
-    monitor.start()
+    session, app = make_live(cfg, set_key, setdata, *_server_addr(cfg, args))
+    session.start()
     try:
         _serve(app, cfg, args)
     finally:
-        monitor.stop()
+        session.stop()
 
 
 def icons_missing(icon_dir: Path) -> str | None:
@@ -386,13 +435,11 @@ def icons_missing(icon_dir: Path) -> str | None:
 
 
 def make_live(cfg: dict[str, Any], set_key: str, setdata: SetData, host: str, port: int, say=_say) -> tuple[Any, Any]:
-    """What ``live`` runs, not yet started: (the monitor, the panel's web app) for a panel on ``host``:``port`` (the
-    strip window's page is asked for there). ``say`` hears what is missing. The packaged app (cloudpeak.desktop)
-    builds the same with its own port and output."""
+    """Build the data panel shared by the CLI and desktop. Each run starts with observation off."""
     from .hub import Hub
-    from .live import LiveMonitor
     from .plan import PlanStore
-    from .vision import ICON_DIR
+    from .server import ICON_DIR
+    from .session import PanelSession
 
     cache = SheetsCache(set_key)
     sheets = cache.get()
@@ -406,13 +453,27 @@ def make_live(cfg: dict[str, Any], set_key: str, setdata: SetData, host: str, po
         say(missing)
     hub = Hub()
     plan = PlanStore(plan_path(), set_key)
-    monitor = LiveMonitor(cfg, hub, setdata, cache.get, plan, strip=_strip_for_live(cfg, host, port, say))
-    app = _build_app(cfg, set_key, setdata, hub, plan, cache, monitor.republish,
-                     get_bundles=lambda: (monitor.bundle, monitor.blitz),
-                     augment_pick=lambda aid, offer_id, slot: monitor.augment_pick(aid, offer_id, slot),
-                     get_collab=lambda: monitor.collab_groups, collab_act=monitor.collab_act)
-    say(f"时间线日志：{monitor.timeline.path}")
-    return monitor, app
+
+    def make_monitor(feed, public):
+        from .live import LiveMonitor
+
+        strip = _strip_for_live(cfg, host, port, say)
+        try:
+            monitor = LiveMonitor(cfg, feed, setdata, cache.get, plan, strip=strip, public_data=public)
+        except Exception:
+            if strip is not None:
+                strip.shutdown()
+            raise
+        say(f"时间线日志：{monitor.timeline.path}")
+        return monitor
+
+    session = PanelSession(cfg, setdata, hub, plan, cache.get, make_monitor, say)
+    app = _build_app(cfg, set_key, setdata, hub, plan, cache, session.republish,
+                     get_bundles=lambda: (session.bundle, session.blitz),
+                     augment_pick=session.augment_pick, set_mode=session.set_mode, refresh_data=session.refresh_now,
+                     get_collab=lambda: session.collab_groups, collab_act=session.collab_act, get_rank=lambda: session.rank_bundle)
+    say("已进入纯数据模式，未开启实时辅助。")
+    return session, app
 
 
 def cmd_app(args: argparse.Namespace) -> None:
@@ -445,7 +506,7 @@ def cmd_strip(args: argparse.Namespace) -> None:
     import urllib.error
     import urllib.request
 
-    from .stripwin import StripController, close_strip, open_strip, strip_settings, strip_url
+    from .stripwin import StripController, close_strip, open_strip, panel_base, strip_settings, strip_url
     from .winutil import find_game_window
 
     if sys.platform != "win32":
@@ -453,19 +514,33 @@ def cmd_strip(args: argparse.Namespace) -> None:
     if args.action == "close":
         _say(close_strip())
         return
-    if open_strip() is not None:
-        _fail("游戏条已经开着（live 在对局中开的，或另一个 strip open）；要关掉用 python -m cloudpeak strip close")
     cfg = load_config()
     url = strip_url(*_server_addr(cfg, args))
     try:
         with urllib.request.urlopen(url, timeout=3) as resp:
             resp.read(1)
+            observe = getattr(resp, "headers", {}).get("X-Cloudpeak-Mode") == "live"
     except urllib.error.HTTPError as exc:
+        if exc.code == 409:
+            _fail("请先在本机面板开启实时辅助，再打开游戏条")
         _fail(f"{url} 返回 {exc.code}：面板里没有游戏条页面（cloudpeak/web/strip.html）")
     except (urllib.error.URLError, OSError) as exc:
         _fail(f"连不上 {url}（{exc}）：先运行 start-panel.bat（python -m cloudpeak live），或用 --port 指定面板端口")
+    if open_strip() is not None:
+        _fail("游戏条已经开着（live 在对局中开的，或另一个 strip open）；要关掉用 python -m cloudpeak strip close")
     cap = cfg["capture"]
-    game = find_game_window(tuple(cap["window_titles"]), tuple(cap["window_classes"]))
+    game = find_game_window(tuple(cap["window_titles"]), tuple(cap["window_classes"])) if observe else None
+
+    def still_enabled() -> bool:
+        # The manual strip is in a separate process. Its parent panel can be stopped or switched off.
+        if not observe:
+            return True
+        try:
+            with urllib.request.urlopen(panel_base(url) + "/api/strip/controls", timeout=1) as resp:
+                return resp.status == 200
+        except OSError:
+            return False
+
     ctl = StripController(url, strip_settings(cfg), on_event=lambda kind, **f: _say(f"[游戏条] {kind} {f}" if f else f"[游戏条] {kind}"))
     if not ctl.edge:
         _fail("没找到 Edge（msedge.exe）")
@@ -474,6 +549,8 @@ def cmd_strip(args: argparse.Namespace) -> None:
     try:
         while ctl.window is None and ctl.last_error is None and time.monotonic() - t0 < 40:
             time.sleep(0.2)
+            if not still_enabled():
+                return
         win = ctl.window
         if win is None:
             _fail(f"游戏条没打开：{ctl.last_error or '超时'}")
@@ -481,7 +558,7 @@ def cmd_strip(args: argparse.Namespace) -> None:
         small = ctl.small_text()
         if small is not None:
             _say(f"游戏窗口低于 1080p：游戏条跟着缩小，最小字只有 {small:g} 像素，难以看清；把游戏分辨率调到 1920×1080 或以上")
-        while win.alive() and (args.seconds is None or time.monotonic() - t0 < args.seconds):
+        while win.alive() and (args.seconds is None or time.monotonic() - t0 < args.seconds) and still_enabled():
             time.sleep(0.5)
     except KeyboardInterrupt:
         pass
@@ -783,7 +860,7 @@ def cmd_games(args: argparse.Namespace) -> None:
         _say(f"新记录一局：#{g['game_id']}，" + (f"第 {place} 名" if place else f"名次未定：{g.get('placement_note') or '?'}"))
     games = sorted(rec.games(), key=lambda g: g.get("ended_at") or 0)
     if not games:
-        _say("还没有记录到对局。live 运行时会自动记录每一局，也可以打完一局后运行本命令。")
+        _say("还没有记录到对局。只有开启实时辅助后才会自动记录，也可以打完一局后运行本命令。")
         return
     for g in games[-args.last:]:
         kind = ("排位 " if g.get("ranked") else "") + str(g.get("queue") or "")
@@ -1029,9 +1106,9 @@ def cmd_shortcut(args: argparse.Namespace) -> None:
             from . import autostart
 
             started = autostart.startup_dir() / autostart.LINK_NAME
-            if started.exists():  # live and the app do not keep each other out: both would watch the game
+            if started.exists():  # the CLI and desktop have independent switches
                 _say(f"注意：开机启动也装着（{started}：登录 Windows 后运行 live --no-browser）。它和这个快捷方式打开的桌面应用"
-                     "各带一个对局监测，同时开着时对局里两个都读屏、都记录，可能出现两条游戏条。只开一个；"
+                     "各有独立的辅助开关。若两边都开启，可能重复记录并出现两条游戏条。请只在一处开启。"
                      "不要开机启动了就运行 .venv\\Scripts\\python.exe -m cloudpeak autostart remove")
         elif args.action == "remove":
             refused = False
@@ -1316,7 +1393,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_set(p)
     p.set_defaults(func=cmd_sheets)
 
-    p = sub.add_parser("live", help="运行监测与面板")
+    p = sub.add_parser("live", help="运行面板，默认纯数据，可在本机按需开启实时辅助")
     add_set(p)
     add_server(p)
     p.set_defaults(func=cmd_live)

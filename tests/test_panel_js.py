@@ -116,6 +116,16 @@ def test_each_phase_gets_its_layout_and_portraits_are_drawn_only_for_cached_ids(
 
 
 @needs_node
+def test_jazz_card_with_missing_statistics_has_a_neutral_label(tmp_path):
+    st = state()
+    jazz = {"active": 8, "count": 2, "first": None, "why": "加成 8%", "rank": "弈子统计不全，暂时无法比较两套阵容"}
+    st["compcard"]["collab"] = {"label": "3 合奏", "jazz": jazz}
+    page = run(tmp_path, {"jazz": st})["_states"]["jazz"]
+    assert not page["errors"]
+    assert "统计不足" in page["text"] and "弈子统计不全" in page["text"] and "首推" not in page["text"]
+
+
+@needs_node
 def test_kanka_shows_another_comps_card_and_back_returns_to_the_target(tmp_path):
     st = state()
     alt = st["target"]["alternatives"][0]
@@ -670,12 +680,38 @@ def test_each_augment_card_says_which_comp_leads_if_it_is_taken_and_the_trait_la
 
 
 @needs_node
+def test_live_session_reconnects_and_serializes_plan_edits():
+    subprocess.run([NODE, str(ROOT / "tests/js/live_session.js"), str(ROOT / "cloudpeak/web/core.js")],
+                   check=True, timeout=10)
+
+
+@needs_node
+def test_quick_search_and_first_pin_keep_the_other_pins_and_lock(tmp_path):
+    import time
+
+    home = home_data()
+    home["fetched_at"] = {"metatft": time.time() - 120, "blitz": time.time() - 240}
+    st = state(match=None, hud=None, plan=["blitz:alpha", "blitz:beta", "lock:blitz:gamma"])
+    st.pop("recommend", None)
+    st.pop("blitz", None)
+    title = next(c["name"] for c in home["comps"] if c["key"] == "blitz:gamma")
+    clicks = [{"state": "idle", "text": "设为首选"},
+              {"state": "idle", "within": ".h-finder", "cls": "app-search", "type": title,
+               "then": {"within": ".h-finder", "text": "置顶"}},
+              {"state": "idle", "within": ".h-finder", "cls": "app-search", "type": "没有这种阵容"}]
+    result = run(tmp_path, {"idle": st}, home=home, clicks=clicks)
+    assert result["_startup"] == ["/api/icons"]
+    ready = {k: v for k, v, _ in result["_states"]["idle"]["home"]["ready"]}
+    assert ready["读数"] == "进对局后检查" and ready["MetaTFT 统计"] == "2 分钟前取的" and ready["Blitz 阵容"] == "4 分钟前取的"
+    promote, find, empty = result["_clicks"]
+    assert promote["posts"][0]["body"]["comps"] == ["blitz:beta", "blitz:alpha", "lock:blitz:gamma"]
+    assert find["then_posts"][0]["body"]["comps"] == ["blitz:alpha", "blitz:beta", "blitz:gamma", "lock:blitz:gamma"]
+    assert "没有匹配的阵容" in empty["after"]["text"]
+
+
+@needs_node
 def test_out_of_a_game_the_home_page_is_the_pre_game_check_with_the_last_game_the_data_and_the_pins(tmp_path):
-    """开局准备: the app's bar (the brand 云巅教练, a link; where the game stands; the nav straight on it, nine items of one
-    style and no groups: 阵容表 · 一图流 · 海克斯评级 · 装备 · 热门阵容 · 弈子 · 装备评级 · 强化评级 · 复盘, no menu), 上一局 once out or
-    after a game, 准备好了没有 (each source's data age, the connection, the readings), 赛前置顶 (a line and the way to 阵容表 when
-    there is none). No typed title, comp tiles, artifact fits, trait ladder or strong augments; a pinned comp opens its
-    card over the page, 取消置顶 there unpins it."""
+    """开局准备: pins, searchable comps, connection and data age, and the last game when available."""
     import time
 
     home = home_data()
@@ -690,20 +726,20 @@ def test_out_of_a_game_the_home_page_is_the_pre_game_check_with_the_last_game_th
     res = run(tmp_path, {"none": none, "out": out_state(), "last": last, "pinned": pinned}, home=home, clicks=clicks)
     r = res["_states"]
     h = r["none"]["home"]
-    assert r["none"]["errors"] == [] and h["blocks"] == ["h-ready", "h-pins"]
+    assert r["none"]["errors"] == [] and h["blocks"] == ["h-pins", "h-finder", "h-ready"]
     assert h["nav"] == ["跟随系统", "浅色", "深色"] and h["where"] == "不在对局中"  # links straight on the bar; the theme switch's buttons
     assert h["nav_items"] == [x + [x[1] == "#"] for x in NAV_ITEMS] and h["nav_seps"] == 0 and h["old"] is None
     ready = {k: (v, tone) for k, v, tone in h["ready"]}
     assert ready["MetaTFT 统计"] == ("3 小时前取的", "t-ok")
     assert ready["Blitz 阵容"][0].startswith("更新失败：HTTP 503；现在用的是30 小时前取的") and ready["Blitz 阵容"][1] == "t-bad"
     assert ready["TFT Academy 榜单"] == ("2026-11-27 更新的", "t-ok") and ready["面板连接"] == ("已连接", "t-ok")
-    assert h["pin_empty"] == "在阵容表里点头像、点「置顶」，下一局按它算阵容表" and h["table_links"] == ["#comps"]
+    assert h["pin_empty"] == "暂未置顶，开局后根据来牌和装备推荐阵容阵容表" and h["table_links"] == ["#comps"]
     assert h["tiers"] == [] and h["fits"] == [] and h["ladder"] == [] and h["augs"] == [] and not h["modal_open"]
     out = r["out"]["home"]
-    assert out["blocks"][0] == "h-last" and "已出局 · 第 2 名" in out["out"] and "赛后对账" in r["out"]["text"]
-    assert r["last"]["home"]["blocks"][0] == "h-last" and r["last"]["home"]["out"] == "第 4 名21:05 结束"
+    assert out["blocks"][-2] == "h-last" and "已出局 · 第 2 名" in out["out"] and "赛后对账" in r["out"]["text"]
+    assert r["last"]["home"]["blocks"][-2] == "h-last" and r["last"]["home"]["out"] == "第 4 名21:05 结束"
     alpha = next(c for c in home["comps"] if c["key"] == "blitz:alpha")
-    assert r["pinned"]["home"]["blocks"] == ["h-ready", "h-pins"] and len(r["pinned"]["home"]["pins"]) == 1 and r["pinned"]["home"]["pin_empty"] is None
+    assert r["pinned"]["home"]["blocks"] == ["h-pins", "h-finder", "h-ready"] and len(r["pinned"]["home"]["pins"]) == 1 and r["pinned"]["home"]["pin_empty"] is None
     assert r["pinned"]["home"]["tile_titles"] == [] and alpha["name"].split("·")[0].strip() in r["pinned"]["home"]["pins"][0]
     unpin = res["_clicks"][0]
     assert unpin["found"] and unpin["after"]["home"]["modal_open"] and unpin["after"]["home"]["modal_buttons"] == ["取消置顶", "关闭"]
@@ -1121,8 +1157,7 @@ def test_only_the_cards_head_the_alternatives_and_the_pick_of_three_lock_a_comp_
                 where.setdefault(call, set()).add(f"{name}:{fn}")
     assert where.get("actions.lock(", set()) | where.get("a.lock(", set()) == {"app.js:altsPanel", "app.js:choiceCard", "card.js:cardHead"}
     # 阵容表's layer (comptable.js) opens a comp's card; its portraits have no lock (锁定这套 is on that card's head)
-    assert where.get("showCard(", set()) - {"app.js:showCard"} == {"app.js:altsPanel", "app.js:choiceCard", "app.js:offerCard", "app.js:compRow",
-                                                                     "app.js:pinsPanel", "comptable.js:ctPick"}
+    assert where.get("showCard(", set()) - {"app.js:showCard"} == {"app.js:altsPanel", "app.js:choiceCard", "app.js:offerCard", "comptable.js:ctPick"}
     # the card's own rows (the line about the target, the emblems) open no other card, but for 同一套的其他配法 (2026-11-30,
     # Ray: 一样的阵容只保留一个 - the copies merged into one entry open from it): card.js variantRows calls the ctx's
     # seeVariant, which the game page's cardArea sets to actions.show
@@ -1141,9 +1176,9 @@ def test_a_page_newer_than_the_running_program_says_so_in_one_red_line_under_the
     route the page needs answered with FastAPI's own 404 (no error of the app's), shows one line under the bar - quit
     from the tray and open again - instead of an HTTP 404 or an empty block; the game page and the home page alike."""
     states = {"mid": state(), "none": state(match=None, hud=None)}
-    new = run(tmp_path, states, home=home_data(), api=3)["_states"]
-    old = run(tmp_path, states, home=home_data(), api=2)["_states"]
-    gone = run(tmp_path, {"none": states["none"]}, api=3, gone=["/api/home"])["_states"]["none"]
+    new = run(tmp_path, states, home=home_data(), api=4)["_states"]
+    old = run(tmp_path, states, home=home_data(), api=3)["_states"]
+    gone = run(tmp_path, {"none": states["none"]}, api=4, gone=["/api/home"])["_states"]["none"]
     assert new["mid"]["old"] is None and new["none"]["home"]["old"] is None and new["none"]["errors"] == []
     assert old["mid"]["old"] == OLD and old["none"]["home"]["old"] == OLD and old["mid"]["errors"] == []
     assert gone["home"]["old"] == OLD and "HTTP 404" not in gone["text"] and gone["errors"] == []

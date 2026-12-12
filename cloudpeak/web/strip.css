@@ -2,9 +2,9 @@
    strip window (/strip?fit=1: html.fit, strip.js) the frame is laid out at that size and scaled to the window,
    whatever the game's resolution and the display scaling (980 x 438 physical px on a 4K game: 12px text is 21
    physical px; 490 x 219 on a 1080p game: 10.5). The comp card's 's' size lives here; panel.css has the rest of the card. */
-html, body.strip-page { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: light-dark(rgb(241, 242, 244), #0f1218); }
+html, body.strip-page { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: light-dark(rgb(241, 247, 250), #091726); }
 .s-frame { position: relative; width: 100vw; height: 100vh; display: flex; overflow: hidden; transform-origin: 0 0; }
-.strip { flex: 1 1 auto; min-width: 0; height: 100%; overflow: hidden; background: light-dark(rgb(241, 242, 244), #0f1218); border: 1px solid light-dark(rgb(214, 209, 198), #3a4458); padding: 5px 10px 6px;
+.strip { flex: 1 1 auto; min-width: 0; height: 100%; overflow: hidden; background: light-dark(rgb(241, 247, 250), #091726); border: 1px solid light-dark(rgb(179, 201, 214), #385774); padding: 5px 10px 6px;
   display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text); }
 .strip .s-idle { font-size: 15px; padding: 8px 2px; }
 .strip .s-idle.has-read { display: flex; align-items: center; gap: 8px; }
@@ -28,7 +28,7 @@ html, body.strip-page { margin: 0; width: 100vw; height: 100vh; overflow: hidden
 .s-rail { position: absolute; top: 0; right: 0; z-index: 2; height: 31px; display: flex; gap: 4px; padding: 1px 6px 0 0; }
 .s-frame.no-rail .s-rail { display: none; }
 .s-ctl { height: 100%; margin: 0; padding: 0 9px; display: flex; align-items: center; justify-content: center; white-space: nowrap;
-  border: 1px solid light-dark(rgb(214, 209, 198), #46516a); border-top: 0; border-radius: 0 0 7px 7px; background: light-dark(rgb(230, 232, 235), #1e2534); color: var(--soft); font: inherit; font-size: 14px;
+  border: 1px solid light-dark(rgb(214, 209, 198), #46516a); border-top: 0; border-radius: 0 0 7px 7px; background: light-dark(rgb(222, 234, 241), #1b3247); color: var(--soft); font: inherit; font-size: 14px;
   font-weight: 700; line-height: 1; cursor: pointer; }
 .s-ctl.on { border-color: var(--gold); color: var(--gold); background: light-dark(rgba(214, 165, 58, 0.208), rgba(214, 165, 58, 0.16)); }
 .s-ctl.off { color: var(--muted); opacity: 0.45; cursor: default; }
@@ -91,6 +91,7 @@ html, body.strip-page { margin: 0; width: 100vw; height: 100vh; overflow: hidden
 .s-buy { display: flex; align-items: center; gap: 6px; font-size: 14px; border-top: 1px dashed var(--line); padding-top: 4px; white-space: nowrap; overflow: hidden;
   flex: none; min-width: 0; }
 .s-buy .k { color: var(--muted); flex: none; }
+.s-buy .face.hit { border-width: 1px; }  /* more of the portrait inside its blue shop ring, as on the swap portraits */
 .s-buy .k.sep { margin-left: 8px; }
 .s-buy .soft { font-size: 13px; }
 .s-buy .more-n { font-size: 13px; padding: 0 2px; }
@@ -103,6 +104,40 @@ html, body.strip-page { margin: 0; width: 100vw; height: 100vh; overflow: hidden
 .s-slot .r { font-size: 12px; }
 .s-slot .r.rr-reroll { color: var(--gold); } .s-slot .r.rr-free { color: var(--blue-text); } .s-slot .r.rr-keep { color: var(--green-text); }
 .s-foot { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden; border-top: 1px dashed var(--line); padding-top: 3px; flex: none; }
+
+/* Below 1080p (physical pixels, decided by layoutStrip, independent of Windows scaling). A 1366 x 768
+   game leaves only 348 x 155 px. Spend those on the call, controls, target and shop. Keep the board
+   whenever it fits. Rows never shrink through their text: fit() takes low-priority rows whole. */
+.small-screen .strip { gap: 3px; font-size: 17px; line-height: 1.25; }
+.small-screen .s-rail { height: 38px; }
+.small-screen .s-ctl { font-size: 18px; padding: 0 7px; }
+.small-screen .s-call, .small-screen .s-pick { min-height: 34px; height: auto; gap: 6px; }
+.small-screen .s-stale { min-height: 34px; display: flex; align-items: center; }
+.small-screen .verb { font-size: 19px; padding: 0 6px; }
+.small-screen .s-call .t, .small-screen .s-pick .nm { font-size: 24px; line-height: 1.2; white-space: normal; text-wrap: balance; }
+/* Test the note's shorter forms before allowing the main action to wrap. */
+.small-screen .s-call.has-read .t, .small-screen .s-pick.has-read .nm { white-space: nowrap; }
+/* While icons load, a text fallback would repeat the same name and crowd out the action. */
+.small-screen .s-call .ico-name:has(+ .nm), .small-screen .s-pick .ico-name, .small-screen .s-slot .ico-name { display: none; }
+.small-screen .s-call .nm, .small-screen .s-idle { font-size: 19px; }
+.small-screen .s-call .soft, .small-screen .s-give, .small-screen .s-sub, .small-screen .s-read { font-size: 17px; }
+.small-screen .s-read { padding: 0 5px; }
+.small-screen .s-name { font-size: 20px; }
+.small-screen .s-name .ell { white-space: normal; text-wrap: balance; word-spacing: -3px; }
+.small-screen .s-name .chip { font-size: 15px; }
+.small-screen .cc-right > * { flex: none; }
+.small-screen .s-row, .small-screen .s-buy .soft { font-size: 17px; }
+.small-screen .s-row .k { width: 2em; }
+.small-screen .s-buy { font-size: 18px; gap: 4px; }
+.small-screen .s-status:not(.s-choice) .cn, .small-screen .s-tempo { white-space: normal; }
+.small-screen .s-orders { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.small-screen .strip .ccard.size-s.compact { padding-block: 2px; }
+.small-screen .strip.no-board .cc-body { grid-template-columns: minmax(0, 1fr); }
+.small-screen .strip.no-board .board-wrap { display: none; }
+.small-screen .s-pick .chip { display: none; }
+.small-screen .s-slot .h { font-size: 17px; }
+.small-screen .s-slot .r, .small-screen .s-slot .lt, .small-screen .s-foot { font-size: 16px; }
+.small-screen .s-slot .r { white-space: normal; }
 
 /* /strip opened in a normal browser window (taller than the strip window, or narrower than it): the strip as
    tall as its content and at most 720px wide; under 540px its rows wrap and the card's right side goes under

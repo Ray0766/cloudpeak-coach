@@ -74,6 +74,18 @@ def test_a_home_without_a_recorded_game_gets_a_made_up_planning_round_from_its_c
     assert demo.sample_game(setdata(), None, None) is None  # no comp data: nothing to make one up from
 
 
+def test_sample_shop_fills_short_or_overlapping_comps_with_units_available_at_the_demo_level():
+    sd, data = setdata(), blitz()
+    # The first six are already fielded. The only extra costs five, and the next player has the same board.
+    data["comps"] = data["comps"][:1]
+    data["comps"][0]["units"] = data["comps"][0]["units"][:7]
+    sd.champion_by_id()["U8"].cost = 5
+    match, hud = demo.sample_game(sd, None, data)
+    board = {u["id"] for u in match["me"]["board"]}
+    assert len(hud.shop) == len(set(hud.shop)) == 5
+    assert set(hud.shop) <= board and "U8" not in hud.shop
+
+
 @pytest.fixture
 def states(tmp_path, monkeypatch):
     """``cli._demo_states`` on the fixture's comp data with no timeline and no frames; ``recorded``: the saved game."""
@@ -138,6 +150,16 @@ def recorded_games(games_dir, finals):
         (games_dir / f"{gid}.json").write_text(json.dumps({"gameId": gid, "statsBlock": {"gameLengthSeconds": 1800, "players": players}},
                                                           ensure_ascii=False), encoding="utf-8")
     (games_dir / "index.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in index), encoding="utf-8")
+
+
+def test_demo_never_goes_back_to_the_client_for_an_old_ledger(tmp_path, monkeypatch):
+    from cloudpeak import clientlog
+
+    games = tmp_path / "games"
+    recorded_games(games, [[("本人#1", -3), ("对手#2", 40)]])
+    (games / "7001.ledger.json").write_text('{"units": {}}', encoding="utf-8")
+    monkeypatch.setattr(clientlog, "log_files", lambda: pytest.fail("demo opened the game client logs"))
+    assert demo.demo_match(setdata(), None, games)["game_id"] == demo.DEMO_GAME_ID
 
 
 def test_a_recorded_game_whose_final_file_does_not_show_the_player_is_passed_over_for_the_one_before(tmp_path):

@@ -763,6 +763,7 @@ def _academy_card(c: Comp, setdata: SetData, metatft: dict[str, Any] | None, bli
     from dataclasses import replace
 
     from .tanks import fit_comp
+    from .home import academy_rating, academy_title
 
     # its builds by the comp's effect rules and its main tanks by their statistics, as the Blitz and MetaTFT comps at their
     # load (tanks.py)
@@ -783,6 +784,11 @@ def _academy_card(c: Comp, setdata: SetData, metatft: dict[str, Any] | None, bli
         notes.append(f"Blitz 有一套棋子相近的阵容（重合 {blink[1]:.0%}），站位和分等级阵容看 blitz:{blink[0]}")
     if c.tempo:
         notes.append(NOTE_ACADEMY_TEMPO)
+    if c.id == "sona_max_cap" and "DA_Sona19" in unit_ids:
+        notes.insert(0, "合奏十七（Sona Max Cap）是情境阵容。用合奏过渡，9 级稳住后上 10 找娑娜。终盘无需保留全部过渡弈子。")
+        if unit_ids.count("DA_Rakan19") > 1:
+            notes.insert(1, "洛随附的两个复制体可以摆位。三格洛只占一个人口，规划代码只录入本体。")
+        c = replace(c, name=academy_title(c))
     return {
         "key": f"academy:{c.id}",
         "source": "academy",
@@ -790,7 +796,7 @@ def _academy_card(c: Comp, setdata: SetData, metatft: dict[str, Any] | None, bli
         "name": c.name,
         "patch": "",
         "stats": {"avg_place": None, "top4": None, "win": None, "games": None, "pick_rate": None, "tier": None, "source": "academy",
-                  "rating": c.tier},
+                  "rating": academy_rating(c) or c.tier},
         "board": board,
         "units": units,
         "traits": _traits(unit_ids, None, lk),
@@ -807,7 +813,7 @@ def _academy_card(c: Comp, setdata: SetData, metatft: dict[str, Any] | None, bli
         "metatft": None,
         "academy": _academy_part(c, 1.0, lk),
         "blitz_similar": f"blitz:{blink[0]}" if blink else None,
-        "planner": _planner(unit_ids, setdata),
+        "planner": _planner(list(dict.fromkeys(unit_ids)), setdata),
         "notes": notes,
     }
 
@@ -916,17 +922,23 @@ def _jazz_part(jz: dict[str, Any], lk: Lookup) -> dict[str, Any]:
                 f"共 +{jz['hp']:g}% 生命值、+{jz['amp']:g}% 伤害增幅")
     me, them = jz.get("place"), (jz.get("base") or {}).get("place")
     if me is None or them is None:
-        rank = "没有弈子统计，比不出哪套更好"
-    elif jz["first"]:
-        rank = (f"首推：按统计（9 个弈子各自的均名，MetaTFT，不算娑娜）这套 {me:.2f}，原来那套 {them:.2f}，"
-                + ("这套更好" if me <= them else f"差 {me - them:.2f}，在 {JAZZ_TIE:g} 名以内，算上爵士乐的加成选这套"))
+        rank = "弈子统计不全，暂时无法比较两套阵容"
     else:
-        rank = (f"不是首推：按统计（9 个弈子各自的均名，MetaTFT，不算娑娜）这套 {me:.2f}，原来那套 {them:.2f}，差 {me - them:.2f}"
-                f"（超过 {JAZZ_TIE:g} 名）；照样列出，多开的羁绊和爵士乐的加成统计里看不出")
+        compare = f"按 MetaTFT 弈子均名（不含娑娜），这套 {me:.2f}，原阵容 {them:.2f}"
+        if jz["first"]:
+            if me == them:
+                why_first = "均名相同，优先考虑爵士乐加成"
+            elif me < them:
+                why_first = "这套均名更好"
+            else:
+                why_first = f"差距在 {JAZZ_TIE:g} 名以内，优先考虑爵士乐加成"
+            rank = f"首推 · {compare}，{why_first}"
+        else:
+            rank = f"不是首推 · {compare}，差距超过 {JAZZ_TIE:g} 名。弈子统计未计入爵士乐加成"
     return {"active": jz["active"], "traits": [{"id": x["trait"], "name": lk.trait_name(x["trait"]), "count": x["count"]} for x in jz["traits"]],
             "count": jz["count"], "tier": jz["tier"], "rate": rate, "hp": jz["hp"], "amp": jz["amp"],
             "band": {"id": jz["band"], "name": lk.trait_name(jz["band"])} if jz.get("band") else None,
-            "emblems": emblems, "place": me, "base": jz.get("base"), "first": bool(jz["first"]), "why": why, "rank": rank}
+            "emblems": emblems, "place": me, "base": jz.get("base"), "first": jz["first"], "why": why, "rank": rank}
 
 
 UNLOCK_SENTENCE = re.compile(r"[^.。;；\n]*[Uu]nlock[^.。;；\n]*[.。;；]?")

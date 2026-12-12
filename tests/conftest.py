@@ -138,7 +138,7 @@ def _no_background_refresh(monkeypatch):
     monitor's cfg and injects the fetch."""
     from cloudpeak.config import DEFAULTS
 
-    for source in ("ext", "blitz", "sheets", "collab"):
+    for source in ("ext", "blitz", "sheets", "collab", "datatft"):
         monkeypatch.setitem(DEFAULTS[source], "refresh_hours", 0)
 
 

@@ -14,6 +14,7 @@ from cloudpeak.plan import PlanStore
 PAGES = {"/": "index.html", "/strip": "strip.html", "/review": "review.html"}
 # what a page loads: a script's src, a stylesheet's (or any other link's) href
 LOADS = re.compile(r'<(?:script\b[^>]*\bsrc|link\b[^>]*\bhref)="([^"]*)"')
+BACKGROUNDS = {"/static/summit-dawn.webp", "/static/summit-night.webp"}
 
 
 def client(tmp_path) -> TestClient:
@@ -35,12 +36,20 @@ def test_every_page_and_every_file_it_loads_is_asked_for_before_each_use(tmp_pat
             assert re.fullmatch(r"/static/[a-z]+\.(js|css|svg)", ref), f"{name} loads {ref}: a file under /static, named without a version"
             loaded.add(ref)
         assert '<link rel="icon" type="image/svg+xml" href="/static/logo.svg">' in page.text, f"{name}: the app's mark as its icon"
-    on_disk = {f"/static/{p.name}" for p in server.WEB_DIR.iterdir() if p.suffix in (".js", ".css", ".svg")}
+    # The two backgrounds are requested by the shared stylesheet, not directly by the HTML.
+    assert "/static/app.css" in loaded
+    art = set(re.findall(r'url\("(/static/[^"]+\.webp)"\)', c.get("/static/app.css").text))
+    assert art == BACKGROUNDS
+    loaded.update(art)
+    on_disk = {f"/static/{p.name}" for p in server.WEB_DIR.iterdir() if p.suffix in (".js", ".css", ".svg", ".webp")}
     assert loaded == on_disk  # every script, style and image of the panel is loaded by a page, and is there
     assert c.get("/static/logo.svg").headers["content-type"] == "image/svg+xml"
     for ref in sorted(on_disk) + ["/static/app.js?v=20261127f"]:  # with a version too (a page kept from before)
         res = c.get(ref)
         assert res.status_code == 200 and res.headers["cache-control"] == "no-cache" and res.headers.get("etag"), ref
+        if ref in BACKGROUNDS:
+            assert res.headers["content-type"] == "image/webp", ref
+            assert res.content == (server.WEB_DIR / ref.removeprefix("/static/")).read_bytes(), ref
         again = c.get(ref, headers={"If-None-Match": res.headers["etag"]})  # the question a browser asks before using its copy
         assert again.status_code == 304 and again.content == b"" and again.headers["cache-control"] == "no-cache", ref
 

@@ -1,10 +1,35 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="云巅教练">
   <title>云巅教练</title>
-  <rect width="256" height="256" rx="56.32" fill="#12151c"/>
-  <polygon points="60,80 96,49.6 108,57.6 144,20 196,80" fill="#e8b14a"/>
-  <g fill="none" stroke="#f4f1e8" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
-    <polyline points="48,112 208,112"/>
-    <polyline points="116,156 60,208 204,208"/>
-    <polyline points="168,156 196,177.6"/>
-  </g>
+  <defs>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="256">
+      <stop stop-color="#ffdf98"/><stop offset="1" stop-color="#9e662b"/>
+    </linearGradient>
+    <linearGradient id="night" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="256">
+      <stop stop-color="#174063"/><stop offset="1" stop-color="#061122"/>
+    </linearGradient>
+    <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="55" y2="172">
+      <stop stop-color="#fff3ba"/><stop offset="1" stop-color="#f5ac3d"/>
+    </linearGradient>
+    <linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="68" y2="151">
+      <stop stop-color="#ffce6b"/><stop offset="1" stop-color="#bf6016"/>
+    </linearGradient>
+    <linearGradient id="snow" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="113" y2="214">
+      <stop stop-color="#ffffff"/><stop offset="1" stop-color="#bce6ff"/>
+    </linearGradient>
+    <linearGradient id="mist" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="162" y2="232">
+      <stop stop-color="#87daf7"/><stop offset="1" stop-color="#398acf"/>
+    </linearGradient>
+    <linearGradient id="star" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="15" y2="65">
+      <stop stop-color="#fffbd4"/><stop offset="1" stop-color="#ffd26b"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#edge)"/>
+  <rect x="4" y="4" width="248" height="248" rx="54" fill="url(#night)"/>
+  <path d="M128 15 C132 29 135 32 150 36 C135 40 132 43 128 57 C124 43 121 40 106 36 C121 32 124 29 128 15 Z" fill="url(#star)"/>
+  <path d="M31 136 L76 78 L93 100 L80 116 L75 104 L64 123 C50 122 41 127 31 136 Z" fill="url(#light)"/>
+  <path d="M163 99 L181 77 L225 134 C213 129 203 127 193 128 L181 104 L176 115 Z" fill="url(#light)"/>
+  <path d="M75 136 L128 65 L180 132 C166 137 156 145 149 148 L127 113 L105 147 L111 131 L87 161 C87 150 83 142 75 136 Z" fill="url(#light)"/>
+  <path d="M128 65 L180 132 C166 137 156 145 149 148 L127 113 L114 120 Z" fill="url(#shade)"/>
+  <path d="M23 178 C19 154 39 132 61 136 C78 138 84 155 75 166 C69 173 58 170 57 163 C62 166 68 160 64 155 C57 147 42 155 43 168 C45 185 76 187 107 177 C152 162 187 123 235 148 C193 145 177 172 132 194 C89 215 29 217 23 178 Z" fill="url(#snow)"/>
+  <path d="M78 221 C135 219 164 174 213 166 C188 177 188 202 145 220 C120 231 94 228 78 221 Z" fill="url(#mist)"/>
 </svg>

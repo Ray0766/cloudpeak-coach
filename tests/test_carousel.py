@@ -86,18 +86,18 @@ def test_an_icon_outside_the_arena_is_not_read():
 
 
 def test_the_evaluation_counts_right_missed_and_wrong_and_scores_the_other_frames(tmp_path):
+    from cloudpeak.selfcheck import read_image, write_image
+
     icons = cs.prepare_carousel_icons(ICONS)
-    (tmp_path / "game").mkdir()
     a = _arena()
     _paste(a, ICONS["DA_Item1"], 700, 250, 32)
     _paste(a, ICONS["DA_Item2"], 1000, 300, 32)
-    cv2.imwrite(str(tmp_path / "game" / "carousel.png"), a)
-    cv2.imwrite(str(tmp_path / "game" / "other.png"), _arena(seed=5))
-    (tmp_path / "label-sheets").mkdir()
-    cv2.imwrite(str(tmp_path / "label-sheets" / "sheet.png"), a)  # a label sheet is not a frame
-    cv2.imwrite(str(tmp_path / "game" / "carousel-5-4-120000-1.png"), a)  # a kept carousel frame not labelled yet: not counted
+    write_image(tmp_path / "game" / "carousel.png", a)
+    write_image(tmp_path / "game" / "other.png", _arena(seed=5))
+    write_image(tmp_path / "label-sheets" / "sheet.png", a)  # a label sheet is not a frame
+    write_image(tmp_path / "game" / "carousel-5-4-120000-1.png", a)  # a kept carousel frame not labelled yet: not counted
     labels = {"frames": [{"path": "game/carousel.png", "stage": "5-4", "items": ["DA_Item1", "DA_Item3"]}]}
-    res = cs.evaluate(labels, tmp_path, icons, lambda p: cv2.imread(str(p)))
+    res = cs.evaluate(labels, tmp_path, icons, read_image)
     assert res["totals"] == {"labelled": 2, "correct": 1, "missed": 1, "wrong": 1}
     assert res["frames"][0]["missed"] == ["DA_Item3"] and res["frames"][0]["wrong"] == ["DA_Item2"]
     assert res["others"]["frames"] == 1 and res["others"]["with_reads"] == 0

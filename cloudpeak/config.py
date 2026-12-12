@@ -32,7 +32,7 @@ def is_app() -> bool:
 # none of the commands (python -m cloudpeak ...); its tray menu fetches the data again and runs the self-test
 # (cloudpeak.tray, cloudpeak.desktop: its self-test's own hints say the same, desktop.app_hints).
 APP_REFETCH = "从托盘图标的菜单点「重新取数据」"
-APP_SELFTEST = "开着对局从托盘图标的菜单点「自检」"
+APP_SELFTEST = "从托盘图标的菜单点「自检」检查数据和环境"
 
 
 def for_player(source: str, app: str) -> str:
@@ -129,7 +129,7 @@ DEFAULTS: dict[str, Any] = {
     # Which end-of-game player is you. Normally read from the client log; set one of these
     # only if that fails (config.yaml is ignored by git, so the values stay on this machine).
     "player": {"puuid": None, "riot_id": None},  # riot_id as "Name#TAG"
-    "advisor": {"show_live": True},  # econ/tempo call in the panel during the match
+    "advisor": {"show_live": True},  # allows manual opt-in; app and live always start in data mode
     # The strip (cloudpeak.stripwin): an always-on-top window over the game while a game is on (only with
     # advisor.show_live).
     # follow_game (default): the strip is placed and sized on the game window - the keep-out zone of its
@@ -218,20 +218,22 @@ DEFAULTS: dict[str, Any] = {
         "augments": {"COMP_TIER_WEIGHT": 1.0, "FIT_CAP": 0.45, "HERO_CARRY_IN_TARGET": -0.30, "STRENGTH_STEP": 0.075},
         "econ": {"FAST9_DEFAULT_SHARE": 0.5},
     },
-    # MetaTFT stats: refreshed in the background once the cache is older than this; 0 = never (only
-    # `stats --sync` downloads them), as for sheets and blitz below
+    # Public data: refresh_hours=0 disables automatic downloads; explicit refresh remains available.
+    # MetaTFT checks one item table per champion. Keep the larger sync on a six-hour interval.
     "ext": {"refresh_hours": 6},
+    # DataTFT's public live-set list. An unchanged list reuses recently checked guide statistics.
+    "datatft": {"refresh_hours": 0.5},
     # TFT Academy tier lists: re-imported in the background (into data/ext/academy/<set>/, never into the
-    # hand-kept data/sheets/<set>/ files) once the last check is older than this; 0 = only `sheets import`
-    "sheets": {"refresh_hours": 12},
+    # hand-kept data/sheets/<set>/ files) once the last check is older than this.
+    "sheets": {"refresh_hours": 2},
     # Blitz comp guides (data/ext/blitz/): level-up stages, gold rolled per level, win conditions.
     # patch "auto" finds the patch carrying this set (live first, else the PBE patch after it).
     # region / rank are tried first and fall back to WORLD / ALL when Blitz has nothing for them
     # (on 2026-11-24 only WORLD / ALL had data, also for the live set); refresh_hours 0 = off
-    "blitz": {"refresh_hours": 6, "patch": "auto", "region": "WORLD", "rank": "ALL", "mode": "NORMAL"},
+    "blitz": {"refresh_hours": 2, "patch": "auto", "region": "WORLD", "rank": "ALL", "mode": "NORMAL"},
     # op.gg's 合奏 groups and their numbers (data/ext/opgg/collab-<set>.json, cloudpeak.collab): refreshed in the background
-    # once older than this, as blitz; 0 = only `collab` / setup download them (the list bundled with the program stands in)
-    "collab": {"refresh_hours": 6},
+    # once older than this, as Blitz. The bundled list stands in when no download has succeeded.
+    "collab": {"refresh_hours": 2},
     # Screen readers beyond the HUD (cloudpeak.vision), run by the live loop when no offer is on screen.
     # Each keeps its last result; the costs are 1080p medians from the readers' measurements.
     "vision": {

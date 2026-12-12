@@ -7,8 +7,8 @@
   full view and ends; ``--quit`` asks it to end (what the installer and the uninstaller do before they touch the files).
 * A tray icon (cloudpeak.tray): 打开全屏版, 重新取数据, 自检, 退出, and the update notice when there is one.
 * The first run fetches what ``setup`` fetches, its progress on a page of the app (cloudpeak.firstrun), and then
-  the panel and the live monitor run as ``live`` runs them (cli.make_live), the strip and the window capture
-  included. The page and the panel share one server: ``Switch`` sends a request to the first-run page until the
+  the panel starts in data mode as in ``live`` (cli.make_live). Observing the game is opt-in on every launch.
+  The page and the panel share one server: ``Switch`` sends a request to the first-run page until the
   panel is up, and ``/setup`` to it always.
 * The port: ``app.port`` (8780), not the source version's 8770, so the app and a developer's panel never ask for
   the same one; when it is taken, the next free one of the nine after it (``pick_port``); data/app.json and the
@@ -581,7 +581,7 @@ class DesktopApp:
 
     def run_selftest(self) -> bool:
         """托盘的「自检」: ``--selftest`` in a process of its own (selftest_command; its report, logs/selftest.txt,
-        opens when it is done), one at a time. With a game open it checks the window capture on it too."""
+        opens when it is done), one at a time. No game window or screen access in the child process."""
         if self.selftest_proc is not None and self.selftest_proc.poll() is None:
             self.say("自检：上一次的还没完")
             return False
@@ -607,7 +607,7 @@ class DesktopApp:
             self.start_panel()
 
     def start_panel(self) -> bool:
-        """Build the panel and the live monitor (the set data must be on disk) and put the panel behind the server."""
+        """Build the data-only panel and put it behind the server. Observation is opt-in on every start."""
         with self._lock:
             if self.phase in ("starting", "ready") or self.firstrun.phase == "fetching":
                 return False
@@ -712,7 +712,7 @@ class DesktopApp:
         if self.updates is not None:
             self.updates.start()
         config = uvicorn.Config(self.switch, host=self.host, port=self.port, log_level="warning", lifespan="off",
-                                access_log=False, timeout_graceful_shutdown=2)
+                                access_log=False, timeout_graceful_shutdown=2, proxy_headers=False)
         self.server = uvicorn.Server(config)
         threading.Thread(target=self._begin, name="cloudpeak-app-begin", daemon=True).start()
         try:
@@ -875,7 +875,7 @@ def strip_check(cfg: dict[str, Any], timeout: float = 40.0) -> tuple[bool, str]:
 def app_hints() -> list[tuple[str, str]]:
     """(what a hint of doctor's or of the capture verdict's says to do in a checkout, what the packaged app's
     self-test says instead), in the order they are replaced: the app has no setup.bat, .venv, doctor or selfcheck;
-    it fetches from its tray menu, checks the window capture in its self-test and has its port under app:."""
+    it fetches from its tray menu, observes the game only after opt-in and has its port under app:."""
     from .doctor import SELFCHECK, SETUP_HINT
 
     menu = "托盘图标的菜单"
@@ -885,12 +885,12 @@ def app_hints() -> list[tuple[str, str]]:
         ("运行 .venv\\Scripts\\python.exe -m cloudpeak icons sync（只补缺的）", f"从{menu}点「重新取数据」（图标只补缺的）"),
         ("要用：.venv\\Scripts\\python.exe -m pip install -r requirements-coach.txt", "安装版不带"),
         (f"进了对局再运行一次 doctor，会检查截屏和读屏；每个读数读没读到，用 {SELFCHECK} 逐项看",
-         f"进了对局再自检一次（托盘菜单里的「自检」），会检查截屏、读屏和按窗口截"),
+         "托盘菜单里的「自检」只检查数据与环境。开启实时辅助后，在面板查看读数"),
         (f"读没读到，用 {SELFCHECK} 逐项看", "读没读到，安装版的自检不逐项查"),
-        ("开着对局运行 python -m cloudpeak selfcheck --capture", f"开着对局时从{menu}点「自检」"),
-        ("再跑一次 python -m cloudpeak selfcheck --capture", f"再自检一次（托盘菜单里的「自检」）"),
-        ("再运行一次 selfcheck --capture", f"开着对局再自检一次（托盘菜单里的「自检」）"),
-        ("再跑一次 selfcheck --capture", f"再自检一次（托盘菜单里的「自检」）"),
+        ("开着对局运行 python -m cloudpeak selfcheck --capture", "开启实时辅助后在面板查看截图状态"),
+        ("再跑一次 python -m cloudpeak selfcheck --capture", "开启实时辅助后在面板查看截图状态"),
+        ("再运行一次 selfcheck --capture", "开启实时辅助后在面板查看截图状态"),
+        ("再跑一次 selfcheck --capture", "开启实时辅助后在面板查看截图状态"),
         ("server: {port: 另一个端口}", "app: {port: 另一个端口}"),
     ]
 
@@ -955,8 +955,8 @@ def selftest_port(cfg: dict[str, Any], state: dict[str, Any] | None = None, answ
     return port, False, f"（{first} 被别的程序占着，云巅教练打开时会用这个）"
 
 
-def selftest(cfg: dict[str, Any], strip: bool = True, capture: bool = True) -> tuple[list[str], int]:
-    """``--selftest``: with ``capture`` and a game open, the in-game check of the window capture first (its verdict is
+def selftest(cfg: dict[str, Any], strip: bool = True, capture: bool = True, *, data_only: bool = False) -> tuple[list[str], int]:
+    """The tray and ``--selftest`` use data_only. For a separate in-game test with ``capture``, the window capture first (its verdict is
     what doctor's capture rows then report); doctor's checks (the packages, the data, Edge, OCR on a drawn card,
     whether this machine can capture a window, the game when one is open, the app's port) and, with ``strip``, the
     strip window and a frame of it by the window capture. (the report's lines, the exit status: 1 when something
@@ -967,15 +967,16 @@ def selftest(cfg: dict[str, Any], strip: bool = True, capture: bool = True) -> t
     cfg = copy.deepcopy(cfg)
     port, running, note = selftest_port(cfg)  # the app's port (the one it runs on, or would take), not live's
     cfg.setdefault("server", {})["port"] = port
-    cap_row = capture_check(cfg) if capture and sys.platform == "win32" else None
-    rows = run(cfg, str(cfg["set"]["key"]))
+    cap_row = capture_check(cfg) if not data_only and capture and sys.platform == "win32" else None
+    key = str(cfg["set"]["key"])
+    rows = run(cfg, key, data_only=True) if data_only else run(cfg, key)
     # doctor knows the panel by its routes: the running app is said to be there also while it fetches (no panel yet)
     said = f"{cfg['server'].get('host') or '127.0.0.1'}:{port} 上是正在运行的云巅教练"
     rows = [Row(r.label, OK if running else r.state, (said if running else r.detail) + note) if r.label == "面板端口" else r
             for r in rows]
     if cap_row is not None:
         rows.append(cap_row)
-    if strip and sys.platform == "win32":
+    if not data_only and strip and sys.platform == "win32":
         ok, text = strip_check(cfg)
         rows.append(Row("游戏条窗口", OK if ok else BAD, text))
     lines, status = report(rows)
@@ -991,7 +992,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--quit", action="store_true", help="让正在运行的云巅教练退出（安装和卸载时用）")
     p.add_argument("--no-view", action="store_true", help="启动时不打开全屏版（只有托盘图标）")
     p.add_argument("--no-tray", action="store_true", help="不显示托盘图标（测试用：再打开一次仍会打开全屏版，退出用 --quit）")
-    p.add_argument("--selftest", action="store_true", help="自检（读屏、按窗口截图、Edge、游戏条窗口、数据），结果写进 logs/selftest.txt 并打开")
+    p.add_argument("--selftest", action="store_true", help="自检（仅检查数据与环境），结果写进 logs/selftest.txt 并打开")
     p.add_argument("--no-open", action="store_true", help="--selftest：只写文件，不打开")
     return p.parse_args(argv)
 
@@ -1022,7 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
     if is_app() or sys.stdout is None or sys.stderr is None:  # the packaged app, or no console (pythonw)
         log_to_file(LOGS_DIR)
     if args.selftest:
-        lines, status = selftest(app_config(load_config()))
+        lines, status = selftest(app_config(load_config()), data_only=True)
         out = LOGS_DIR / "selftest.txt"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")

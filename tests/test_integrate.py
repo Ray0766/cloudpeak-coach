@@ -194,9 +194,15 @@ def test_the_on_demand_card_of_a_metatft_comp_with_a_blitz_comp_of_its_name_is_t
     b["comps"].append({"id": "m_twin", "units": ["C", "E", "F", "B"], "avg_place": 4.3, "games": 700, "name_parts": ["T_Beta", "F"],
                        "levelling": "lvl 7", "traits": ["T_Beta_1"], "builds": []})
     cache = type("C", (), {"get": staticmethod(lambda: Sheets(set_key="19"))})()
-    app = cli._build_app(DEFAULTS, "19", setdata(), Hub(), PlanStore(tmp_path / "p.json", "19"), cache, lambda: None,
+    hub = Hub()
+    app = cli._build_app(DEFAULTS, "19", setdata(), hub, PlanStore(tmp_path / "p.json", "19"), cache, lambda: None,
                          get_bundles=lambda: (b, blitz()))
     c = TestClient(app)
     card = c.get("/api/compcard", params={"key": "metatft:m_twin"}).json()
     assert card["key"] == "blitz:beta" and card["twin_of"] == "metatft:m_twin" and "Blitz 同名阵容" in card["notes"][0]
     assert c.get("/api/compcard", params={"key": "blitz:gamma"}).json()["key"] == "blitz:gamma"  # other keys as before
+    hub.publish({"live_enabled": False})
+    exact = c.get("/api/compcard", params={"key": "metatft:m_twin"}).json()
+    assert exact["key"] == "metatft:m_twin" and not exact.get("twin_of")
+    hub.publish({"live_enabled": True})
+    assert c.get("/api/compcard", params={"key": "metatft:m_twin"}).json()["key"] == "blitz:beta"

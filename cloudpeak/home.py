@@ -86,35 +86,43 @@ def _traits(units: list[dict[str, Any]], lk: Lookup) -> list[dict[str, Any]]:
     return sorted(out, key=lambda t: (t["unique"], -t["tier"], -t["count"], t["name"]))
 
 
+def blitz_row(cand: dict[str, Any], b: dict[str, Any], lk: Lookup) -> dict[str, Any] | None:
+    """A single Blitz board with its own rates, for both the family head and its variants."""
+    stats = b.get("stats")
+    if not isinstance(stats, dict) or not stats:
+        return None
+    units = [_unit(lk, u["id"], u.get("star")) for u in cand.get("units") or []]
+    carry_id = main_carry(cand) or (units[0]["id"] if units else None)  # the main carry the coach uses (not a tank listed first)
+    ids = [cand["key"], str(b.get("id"))] + ([str(b["slug"])] if b.get("slug") else [])
+    return {
+        "key": cand["key"],
+        "ids": ids,
+        "card": cand["key"],
+        "name": cand.get("name") or cand["key"],
+        "tier": BLITZ_TIER.get(stats.get("tier")) if isinstance(stats.get("tier"), int) else None,
+        "avg_place": _r(stats.get("avg_placement"), 2),
+        "top4": _r(stats.get("top4"), 3),
+        "win": _r(stats.get("win"), 4),
+        "pick": _r(stats["pick_rate"] / 8, 5) if _num(stats.get("pick_rate")) else None,
+        "games": stats.get("nb_games") if isinstance(stats.get("nb_games"), int) else None,
+        "levelling": cand.get("levelling") or "",
+        "carry": _unit(lk, carry_id) if carry_id else None,
+        "units": units,
+        "traits": _traits(units, lk),
+        "source": "blitz",
+        # the emblem Blitz counts first among the comp's win conditions: the comps table marks the portrait
+        "emblem": _first_emblem(b, lk),
+    }
+
+
 def stat_comps(blitz: dict[str, Any] | None, bundle: dict[str, Any] | None, lk: Lookup) -> list[dict[str, Any]]:
     raw = {str(c.get("id")): c for c in (blitz or {}).get("comps") or [] if isinstance(c, dict)}
     out = []
     cands = candidates(bundle, blitz, lk)
     for cand in cands:
         b = raw.get(str(cand.get("blitz_id"))) if cand.get("source") == "blitz" else None
-        stats = (b or {}).get("stats") if isinstance((b or {}).get("stats"), dict) else None
-        if not stats:
-            continue
-        units = [_unit(lk, u["id"], u.get("star")) for u in cand.get("units") or []]
-        carry_id = main_carry(cand) or (units[0]["id"] if units else None)  # the main carry the coach uses (not a tank listed first)
-        ids = [cand["key"], str(b.get("id"))] + ([str(b["slug"])] if b.get("slug") else [])
-        out.append({
-            "key": cand["key"],
-            "ids": ids,
-            "card": cand["key"],
-            "name": cand.get("name") or cand["key"],
-            "tier": BLITZ_TIER.get(stats.get("tier")) if isinstance(stats.get("tier"), int) else None,
-            "avg_place": _r(stats.get("avg_placement"), 2),
-            "top4": _r(stats.get("top4"), 3),
-            "games": stats.get("nb_games") if isinstance(stats.get("nb_games"), int) else None,
-            "levelling": cand.get("levelling") or "",
-            "carry": _unit(lk, carry_id) if carry_id else None,
-            "units": units,
-            "traits": _traits(units, lk),
-            "source": "blitz",
-            # the emblem Blitz counts first among the comp's win conditions: the comps table marks the portrait
-            "emblem": _first_emblem(b, lk),
-        })
+        if b is not None and (row := blitz_row(cand, b, lk)) is not None:
+            out.append(row)
     out += metatft_tiered(cands, out, lk)
     out.sort(key=lambda c: (TIER_ORDER.get(c["tier"] or "", 9), c["avg_place"] if c["avg_place"] is not None else 9.0, c["name"]))
     return merge_copies(out, {c["key"]: c.get("family") or c["key"] for c in cands})
@@ -179,20 +187,37 @@ def sheet_name(name: str, traits: list[str]) -> str:
     return " · ".join(head + [p for p in parts if p not in head]) or str(name or "")
 
 
+def academy_rating(comp: Any) -> str | None:
+    # Retain the source's situational grade, including already cached imports. Never infer X for an unknown rating.
+    if comp.tier == "X" or "TFT Academy 标为情境阵容（X）" in (comp.notes or ""):
+        return "X"
+    return comp.tier if comp.tier in TIER_ORDER else None
+
+
+def academy_title(comp: Any) -> str:
+    if comp.id == "sona_max_cap" and any(u.id == "DA_Sona19" for u in comp.units):
+        return "合奏十七 · 娑娜（洛变阵）"
+    return sheet_name(comp.name, list(comp.traits))
+
+
 def sheet_comps(sheets: Sheets, lk: Lookup) -> list[dict[str, Any]]:
     out = []
     for comp in sheets.comps:
-        units = [_unit(lk, u.id, u.star) for u in comp.units]
+        # Rakan's two placeable copies appear in the final layout but cost no additional team slots.
+        roster = list({u.id: u for u in comp.units}.values())
+        units = [_unit(lk, u.id, u.star) for u in roster]
         out.append({
             "key": comp.id,
             "ids": [comp.id],
             "card": "academy:" + comp.id,
-            "name": sheet_name(comp.name, list(comp.traits)),
-            "tier": comp.tier if comp.tier in TIER_ORDER else None,
+            "name": academy_title(comp),
+            "original": comp.name, "tier": academy_rating(comp),
+            "tags": ["合奏", "琴女合奏十七", "合奏琴女17", "琴女合奏17", "合奏琴女", "合奏十七", "合奏107",
+                     "Collab Sona", "速10", "速十", "Fast 10 Sona"] if comp.id == "sona_max_cap" else [],
             "style": comp.style,
             "difficulty": comp.difficulty,
-            "carry": next((u for cu, u in zip(comp.units, units) if cu.role == "carry"), None)
-            or next((u for cu, u in zip(comp.units, units) if cu.items), None),
+            "carry": next((u for cu, u in zip(roster, units) if cu.role == "carry"), None)
+            or next((u for cu, u in zip(roster, units) if cu.items), None),
             "units": units,
             "traits": [re.sub(r"^\d+\s*", "", str(t)) for t in comp.traits],
         })
@@ -276,14 +301,21 @@ def home_payload(setdata: SetData, sheets: Sheets, bundle: dict[str, Any] | None
     used_traits = {t["id"] for c in comps for t in c["traits"]}
     return {
         "set": {"key": setdata.set_key, "name": setdata.set_name, "patch": setdata.patch},
+        "fetched_at": {"metatft": (bundle or {}).get("fetched_at"), "blitz": (blitz or {}).get("fetched_at")},
         "comps": comps,
         "sheet": sheet_comps(sheets, lk),
         "ladder": ladder(comps),
         "fits": item_fits(bundle, lk),
         "augments": augments,
         "strong": strong,
-        "units": sorted(({"id": c.id, "name": c.name("zh_cn"), "cost": c.cost} for c in setdata.champions
+        "units": sorted(({"id": c.id, "name": c.name("zh_cn"), "cost": c.cost, "traits": c.traits,
+                          "pool": c.pool_count, "tier": c.shop_tier, "unlockable": c.unlockable,
+                          "unlock": c.unlock_text.get("zh_cn"), "skill": c.ability_name.get("zh_cn"),
+                          "description": c.ability_desc.get("zh_cn")} for c in setdata.champions
                          if c.shop_unit and _CJK.search(c.name("zh_cn") or "")), key=lambda u: (u["cost"] or 9, u["name"])),
+        "atlas": sorted(({"id": t.id, "name": t.name("zh_cn"), "steps": t.breakpoints,
+                          "description": t.desc.get("zh_cn")} for t in setdata.traits
+                         if t.units and t.names.get("zh_cn")), key=lambda t: (-len(t["steps"]), t["name"])),
         "traits": sorted(({"id": t.id, "name": t.name("zh_cn")} for t in setdata.traits
                           if t.id in used_traits and _CJK.search(t.name("zh_cn") or "")), key=lambda t: t["name"]),
         # how the player gets the expert lists when there are none, as the run he is in can (state.sheets_payload)

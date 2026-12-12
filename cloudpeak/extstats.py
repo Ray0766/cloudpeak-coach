@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import time
 import urllib.error
@@ -158,6 +159,48 @@ def _set_of(doc: Any) -> str:
     return str(doc.get("tft_set") or "").replace("TFTSet", "") if isinstance(doc, dict) else ""
 
 
+def resolved_patch(document: Any) -> dict[str, str] | None:
+    """The reporting window of MetaTFT's unit and item statistics, including its hotfix.
+
+    The season lookup, comp clusters and other providers have separate versions. Never
+    infer a hotfix from one of those, or from the date a cache was downloaded.
+    """
+    raw = document.get("resolved_patch") if isinstance(document, dict) else None
+    if not isinstance(raw, dict) or not isinstance(raw.get("patch"), str):
+        return None
+    base = re.fullmatch(r"(\d+\.\d+(?:\.\d+)?)([a-z]?)", raw["patch"].strip().lower())
+    suffix = raw.get("b_patch_version") or ""
+    if not base or not isinstance(suffix, str):
+        return None
+    suffix = suffix.strip().lower() or base[2]
+    if not re.fullmatch("[a-z]?", suffix) or (base[2] and base[2] != suffix):
+        return None
+    return {"patch": base[1], "b_patch_version": suffix}
+
+
+def _same_window(doc: Any, set_key: str, queue: str, patch: dict[str, str] | None = None) -> bool:
+    """Leave unmarked legacy documents usable, but reject any explicit conflict."""
+    if not isinstance(doc, dict) or _set_of(doc) not in ("", set_key):
+        return False
+    if doc.get("queue_id") is not None and str(doc["queue_id"]) != queue:
+        return False
+    return patch is None or doc.get("resolved_patch") is None or resolved_patch(doc) == patch
+
+
+def filter_stat_docs(docs: dict[str, Any], set_key: str, queue: str) -> dict[str, Any]:
+    """Exclude, for example, a previous hotfix's unit files left in the same queue's cache."""
+    units = docs.get("units")
+    if not _same_window(units, set_key, queue):
+        units = None
+    patch = resolved_patch(units)
+    items = docs.get("items")
+    return {
+        "units": units,
+        "items": items if _same_window(items, set_key, queue, patch) else None,
+        "unit_items": {uid: doc for uid, doc in docs["unit_items"].items() if _same_window(doc, set_key, queue, patch)},
+    }
+
+
 def _results_list(doc: Any) -> list:
     r = doc.get("results") if isinstance(doc, dict) else None
     return r if isinstance(r, list) else []
@@ -237,25 +280,26 @@ def unit_item_table(
     三神装 population), "builds": {"item|item|item" (ids sorted): {games, avg_place, top4, win}} (the builds
     of BUILD_KEEP_GAMES+ boards)}}}, or None when there is no unit baseline at all."""
 
-    def ok(doc: Any) -> bool:
-        return isinstance(doc, dict) and _set_of(doc) in ("", set_key)
-
+    queue = "pbe" if source.endswith("-pbe") else "1100"
+    if not _same_window(units_doc, set_key, queue):
+        return None
+    patch = resolved_patch(units_doc)
     units: dict[str, Any] = {}
-    for r in _results_list(units_doc) if ok(units_doc) else []:
+    for r in _results_list(units_doc):
         st = _stat(r.get("places")) if isinstance(r, dict) else None
         if st and isinstance(r.get("unit"), str):
             units[r["unit"]] = st
     if not units:
         return None
     items: dict[str, Any] = {}
-    for r in _results_list(items_doc) if ok(items_doc) else []:
+    for r in _results_list(items_doc) if _same_window(items_doc, set_key, queue, patch) else []:
         st = _stat(r.get("places")) if isinstance(r, dict) else None
         if st and isinstance(r.get("itemName"), str):
             items[r["itemName"]] = st
     per_unit: dict[str, dict[str, Any]] = {}
     per_builds: dict[str, dict[str, Any]] = {}
     for uid, doc in unit_docs.items():
-        if not ok(doc):
+        if not _same_window(doc, set_key, queue, patch):
             continue
         rows, builds, n, s = {}, {}, 0, 0.0
         for r in parse_unit_items(doc, uid, set_key, source):
@@ -274,7 +318,7 @@ def unit_item_table(
             per_builds[uid] = {"games": n, "avg_place": round(s / n, 4), "builds": builds}
     updated = units_doc.get("updated") if isinstance(units_doc, dict) else None
     return {"source": source, "set_key": set_key, "updated": updated, "units": units, "items": items, "unit_items": per_unit,
-            BUILDS_KEY: per_builds}
+            BUILDS_KEY: per_builds, **({"resolved_patch": patch} if patch else {})}
 
 
 def load_unit_items(set_key: str, cache_dir: Path | None = None, queue: str = "pbe") -> dict[str, Any] | None:
@@ -395,6 +439,12 @@ def parse_comp_augment_tiers(doc: Any, set_key: str) -> dict[str, dict[str, str]
 # ------------------------------------------------------------------- import
 
 
+def _stamp_patch(bundle: dict[str, Any], patch: dict[str, str] | None) -> None:
+    if patch:
+        bundle["resolved_patch"] = patch
+        bundle["unit_patch"] = patch["patch"] + patch["b_patch_version"]
+
+
 def sync_metatft(
     setdata: SetData,
     db: StatsDB,
@@ -432,11 +482,12 @@ def sync_metatft(
         raise ExtError("阵容数据为空或赛季不符，保留上一次的数据" + ("" if previous and previous.get("comps") else "（目前没有可用数据）"))
 
     units = fetcher.fetch(f"units-{q}", f"/tft-stat-api/units?queue={q}&patch=current&days=3&permit_filter_adjustment=true", force)
-    if check_set(units, "棋子总表"):
-        counts["unit"] = db.put_ext(parse_units(units, set_key, source, champ_ids), replace=(source, set_key, "unit"))
     items = fetcher.fetch(f"items-{q}", f"/tft-stat-api/items?queue={q}&patch=current&days=3&permit_filter_adjustment=true", force)
-    if check_set(items, "装备总表"):
-        counts["item"] = db.put_ext(parse_items(items, set_key, source, item_ids), replace=(source, set_key, "item"))
+    patch = resolved_patch(units)
+    if not _same_window(units, set_key, q) or not _same_window(items, set_key, q, patch):
+        raise ExtError("MetaTFT 弈子与装备统计的赛季、队列或版本不一致，保留上一次的数据")
+    counts["unit"] = db.put_ext(parse_units(units, set_key, source, champ_ids), replace=(source, set_key, "unit"))
+    counts["item"] = db.put_ext(parse_items(items, set_key, source, item_ids), replace=(source, set_key, "item"))
     counts["comp"] = db.put_ext(
         ({"source": source, "set_key": set_key, "kind": "comp", "key1": c["id"], "games": c["games"], "avg_place": c["avg_place"]}
          for c in comps),
@@ -452,6 +503,9 @@ def sync_metatft(
             doc = fetcher.fetch(f"unit-items-{q}-{uid}", f"/tft-stat-api/unit_detail_items?queue={q}&patch=current&days=3&unit={uid}", force)
         except ExtError as exc:
             log(f"  {uid}：{exc}")
+            continue
+        if not _same_window(doc, set_key, q, patch):
+            log(f"  {uid}：装备明细与弈子统计的赛季、队列或版本不符，已跳过")
             continue
         unit_docs[uid] = doc
         rows = parse_unit_items(doc, uid, set_key, source)
@@ -477,6 +531,7 @@ def sync_metatft(
         "comp_augment_tiers": comp_tiers,
         UNIT_ITEMS_KEY: unit_item_table(units, items, unit_docs, set_key, source),
     }
+    _stamp_patch(bundle, patch)
     atomic_write_json(fetcher.cache_dir / f"bundle-{set_key}.json", bundle)
     counts["requests"] = fetcher.requests
     return {"counts": counts, "bundle": bundle}
@@ -518,6 +573,33 @@ def _with_rates(path: Path, table: dict[str, Any], set_key: str, cache_dir: Path
     return _RATES_MEMO[key] or table
 
 
+def _bundle_patch(data: dict[str, Any], path: Path, set_key: str, queue: str) -> dict[str, str] | None:
+    """Resolve a legacy bundle in memory only. File copy times can be misleading:
+    when the bundle identifies its unit snapshot, insist on that exact upstream timestamp."""
+    table = data.get(UNIT_ITEMS_KEY)
+    patch = resolved_patch(data) or resolved_patch(table)
+    if patch:
+        return patch
+    if data.get("unit_patch"):  # a bundle which persisted the display label alone
+        return resolved_patch({"resolved_patch": {"patch": data["unit_patch"]}})
+    if UNIT_ITEMS_KEY in data and not isinstance(table, dict):
+        return None
+    raw = path.parent / f"units-{queue}.json"
+    try:
+        doc = json.loads(raw.read_bytes())
+        if _set_of(doc) != str(set_key) or not _same_window(doc, set_key, queue):
+            return None
+        expected = (table or {}).get("updated")
+        if expected is not None:
+            if doc.get("updated") != expected:
+                return None
+        elif raw.stat().st_mtime_ns > path.stat().st_mtime_ns:
+            return None
+    except (OSError, ValueError):
+        return None
+    return resolved_patch(doc)
+
+
 def load_bundle(set_key: str, cache_dir: Path | None = None) -> dict[str, Any] | None:
     """The cached bundle. One written before ``unit_items`` existed gets that table from the raw
     documents of the same sync, still in the cache (None when they are gone); one written before the
@@ -530,6 +612,7 @@ def load_bundle(set_key: str, cache_dir: Path | None = None) -> dict[str, Any] |
     if not (isinstance(data, dict) and isinstance(data.get("comps"), list)):
         return None
     queue = "pbe" if str(data.get("source") or "").endswith("-pbe") else "1100"
+    _stamp_patch(data, _bundle_patch(data, path, set_key, queue))
     if UNIT_ITEMS_KEY not in data:
         data[UNIT_ITEMS_KEY] = load_unit_items(set_key, cache_dir, queue)
     elif _without_rates(data[UNIT_ITEMS_KEY]):

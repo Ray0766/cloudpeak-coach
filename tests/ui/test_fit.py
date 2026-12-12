@@ -38,6 +38,14 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def fit_report(proc: subprocess.CompletedProcess, folder: Path) -> list[dict]:
+    """Exit 1 means either a completed layout check with issues or an exception in the runner.
+    Show the runner's actual error when it never produced a report."""
+    report = folder / "report.json"
+    assert proc.returncode in (0, 1) and report.is_file(), (proc.returncode, proc.stdout[-2000:], proc.stderr[-4000:])
+    return json.loads(report.read_text(encoding="utf-8"))
+
+
 def home_files() -> dict[str, tuple[int, int]]:
     """{path: (size, time written)} of every file in the checkout's data/ and logs/, and its config.yaml: the fit
     check runs in another process, where the suite's write guard does not see it, and must leave them as they
@@ -53,8 +61,7 @@ def test_the_full_view_fits_the_second_screen_a_laptop_a_phone_and_an_ultrawide_
     proc = subprocess.run([sys.executable, str(HERE / "fit_check.py"), "--out", str(tmp_path), "--sizes", "2560x1360,1366x768,390x844,2560x945",
                            "--states", "stress,stress_offer,nogame_pins", "--pages", "full", "--port", str(free_port())],
                           capture_output=True, encoding="utf-8", errors="replace", timeout=600, env=env, cwd=str(ROOT))
-    assert proc.returncode in (0, 1), proc.stderr[-2000:]
-    results = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    results = fit_report(proc, tmp_path)
     assert len(results) == 12
     assert all("mode-nogame" in r["report"]["mode"] for r in results if r["state"] == "nogame_pins")
     # an ultrawide screen's maximised browser (2560 x 945): the second screen's columns do not fit its height, so the
@@ -79,8 +86,7 @@ def test_the_content_pages_fit_a_phone_with_a_comp_and_a_unit_opened(tmp_path):
     proc = subprocess.run([sys.executable, str(HERE / "fit_check.py"), "--out", str(tmp_path), "--sizes", "390x844",
                            "--states", "nogame", "--pages", "pages", "--port", str(free_port())],
                           capture_output=True, encoding="utf-8", errors="replace", timeout=600, env=env, cwd=str(ROOT))
-    assert proc.returncode in (0, 1), proc.stderr[-2000:]
-    results = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    results = fit_report(proc, tmp_path)
     assert [r["name"] for r in results] == [r["name"] for r in fit_check.PAGE_RUNS]
     bad = {r["name"]: {k: r["report"][k][:3] for k in ("clipped", "outside", "small") if r["report"][k]}
            | ({"hOverflow": r["report"]["hOverflow"]} if r["report"]["hOverflow"] else {}) for r in results
@@ -109,8 +115,7 @@ def test_every_game_page_is_one_screen_with_the_first_alternative_whole_and_the_
     proc = subprocess.run([sys.executable, str(HERE / "fit_check.py"), "--out", str(tmp_path / "full"), "--sizes", ",".join(fit_check.ONE_VOICE_SIZES),
                            "--states", ",".join(states), "--pages", "full", "--port", str(free_port())],
                           capture_output=True, encoding="utf-8", errors="replace", timeout=900, env=env, cwd=str(ROOT))
-    assert proc.returncode in (0, 1), proc.stderr[-2000:]
-    results = json.loads((tmp_path / "full" / "report.json").read_text(encoding="utf-8"))
+    results = fit_report(proc, tmp_path / "full")
     # each state's page, and 搜阵容 open over a game page (fit_check.GAME_RUNS)
     runs = len(states) + len([r for r in fit_check.GAME_RUNS if r["state"] in states])
     assert len(results) == 2 * runs == 2 * (len(fit_states.NAMES) - 3 + len(fit_check.GAME_RUNS))
@@ -210,3 +215,52 @@ def test_every_game_page_names_with_a_control_only_the_target_and_its_alternativ
         assert {r["key"] for r in x["named"]} <= set(x["inside"]), (name, x)
         assert len({r["key"] for r in x["named"] if r["lock"]}) <= fit_check.LOCKS_MAX, name
     assert home_files() == before  # the checkout's data is only read
+
+
+@pytest.mark.skipif(not HAVE, reason="needs Microsoft Edge, Node.js and the real local data")
+def test_data_mode_with_isolated_switch_and_planner(tmp_path):
+    before = home_files()
+    probe = (HERE / "platform_probe.js").read_text(encoding="utf-8-sig")
+    proc = subprocess.run([sys.executable, str(HERE / "fit_check.py"), "--out", str(tmp_path),
+                           "--sizes", "1366x768,390x844", "--states", "nogame", "--pages", "lobby",
+                           "--port", str(free_port()), "--probe", probe, "--theme", "dark"],
+                          capture_output=True, encoding="utf-8", errors="replace", timeout=180,
+                          env=real_env(tmp_path / "temp"), cwd=str(ROOT))
+    rows = fit_report(proc, tmp_path)
+    assert proc.returncode == 0 and len(rows) == 2, proc.stdout[-1500:]
+    for row in rows:
+        checks = row["report"]["probe"]
+        assert checks["ok"] and checks["units"] > 0 and checks["compare"] == 2
+        assert checks["live"] is False and not row["report"]["jsErrors"]
+    assert home_files() == before
+
+
+@pytest.mark.skipif(not HAVE or not (ROOT / "data/ext/academy/19/comps.yaml").exists(), reason="needs S19 public boards and Edge")
+def test_sona_seventeen_search_screenshot_and_ten_positions(tmp_path):
+    probe = (HERE / "sona_probe.js").read_text(encoding="utf-8-sig")
+    proc = subprocess.run([sys.executable, str(HERE / "fit_check.py"), "--out", str(tmp_path),
+                           "--sizes", "1366x768,390x844", "--states", "nogame", "--pages", "lobby",
+                           "--port", str(free_port()), "--probe", probe, "--theme", "dark"],
+                          capture_output=True, encoding="utf-8", errors="replace", timeout=180,
+                          env=real_env(tmp_path / "temp"), cwd=str(ROOT))
+    rows = fit_report(proc, tmp_path)
+    assert proc.returncode == 0 and len(rows) == 2, proc.stdout[-1500:]
+    for row in rows:
+        result = row["report"]["probe"]
+        assert result["terms"] == 8 and "合奏十七" in result["matches"][0]
+        assert len(result["slots"]) == 10
+
+
+@pytest.mark.skipif(not HAVE or not (ROOT / "data/ext/datatft/rank-19.json").exists(), reason="needs public ranking cache and Edge")
+def test_rank_paging_and_portrait_wall_follow_the_same_public_order(tmp_path):
+    probe = (HERE / "trend_probe.js").read_text(encoding="utf-8-sig")
+    proc = subprocess.run([sys.executable, str(HERE / "fit_check.py"), "--out", str(tmp_path),
+                           "--sizes", "1366x768,390x844", "--states", "nogame", "--pages", "lobby",
+                           "--port", str(free_port()), "--probe", probe, "--theme", "dark"],
+                          capture_output=True, encoding="utf-8", errors="replace", timeout=180,
+                          env=real_env(tmp_path / "temp"), cwd=str(ROOT))
+    rows = fit_report(proc, tmp_path)
+    assert proc.returncode == 0 and len(rows) == 2, proc.stdout[-1500:]
+    for row in rows:
+        result = row["report"]["probe"]
+        assert result["patch"] and result["total"] == sum(result["counts"]) > 0

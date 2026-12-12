@@ -184,7 +184,7 @@ if (page === 'strip') {  // the strip reads its query and its window's size, and
   globals.CSS = { escape: (s) => String(s) };
 }
 const ctx = vm.createContext(globals);
-const files = page === 'strip' ? ['core.js', 'card.js', 'nav.js', 'strip.js'] : ['core.js', 'card.js', 'nav.js', 'comptable.js', 'home.js', 'app.js'].concat(input.pages ? ['pages.js'] : []);
+const files = page === 'strip' ? ['core.js', 'card.js', 'nav.js', 'strip.js'] : ['core.js', 'card.js', 'nav.js', 'comptable.js', 'prep.js', 'hub.js', 'home.js', 'app.js'].concat(input.pages ? ['pages.js'] : []);
 const src = files.map((f) => fs.readFileSync(path.join(webDir, f), 'utf8')).join('\n;\n') +
   '\n;globalThis.__t = { onState, T, getCard: () => (typeof cardView === "undefined" ? null : cardView), reset: () => { if (typeof cardView !== "undefined") cardView = null; if (typeof closeCompTable === "function") closeCompTable(); } };';
 vm.runInContext(src, ctx, { filename: files.join('+') });
@@ -485,8 +485,8 @@ function homeReport(h) {
 }
 
 (async () => {
-  for (let i = 0; i < 8; i += 1) await tick();  // init: plan, icons, sheets
-  const out = { _states: {} };
+  for (let i = 0; i < 8; i += 1) await tick();  // let startup requests settle
+  const out = { _states: {}, _startup: fetched.slice() };
   for (const [name, state] of Object.entries(input.states || {})) {
     H.reset();
     posts.splice(0);

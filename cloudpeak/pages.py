@@ -491,8 +491,10 @@ _DOCS: dict[str, tuple[tuple, dict[str, Any]]] = {}
 
 
 def load_metatft_docs(folder: Path, queue: str, set_key: str) -> dict[str, Any]:
-    """{"units": doc, "items": doc, "unit_items": {unit id: doc}} from the cache a MetaTFT sync left (another
-    set's documents left out); read again only when a file changes."""
+    """{"units": doc, "items": doc, "unit_items": {unit id: doc}} from one MetaTFT statistical
+    window. Exclude conflicting sets, queues and hotfixes. Read again only when a file changes."""
+    from .extstats import filter_stat_docs
+
     folder = Path(folder)
     files = [folder / f"units-{queue}.json", folder / f"items-{queue}.json"] + sorted(folder.glob(f"unit-items-{queue}-*.json"))
     sig = []
@@ -509,15 +511,14 @@ def load_metatft_docs(folder: Path, queue: str, set_key: str) -> dict[str, Any]:
 
     def read(p: Path) -> Any:
         try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
+            return json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        tft_set = str(doc.get("tft_set") or "").replace("TFTSet", "") if isinstance(doc, dict) else ""
-        return doc if isinstance(doc, dict) and tft_set in ("", set_key) else None
 
     prefix = f"unit-items-{queue}-"
     out = {"units": read(files[0]), "items": read(files[1]),
            "unit_items": {p.stem[len(prefix):]: d for p in files[2:] for d in (read(p),) if d is not None}}
+    out = filter_stat_docs(out, set_key, queue)
     _DOCS[key] = (tuple(sig), out)
     return out
 

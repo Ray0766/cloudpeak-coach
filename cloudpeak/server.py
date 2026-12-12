@@ -76,12 +76,15 @@ def _json(data: Any) -> str:
 
 
 class _Static(StaticFiles):
-    """``/static``: the panel's scripts and styles. Every answer says ``Cache-Control: no-cache`` (the 304 of an
+    """``/static``: the panel's scripts, styles and artwork. Every answer says ``Cache-Control: no-cache`` (the 304 of an
     unchanged file too), so a kept copy is never used without asking; the ETag it is asked with is Starlette's (the
     file's time and size)."""
 
     async def get_response(self, path: str, scope: Any) -> Response:
         response = await super().get_response(path, scope)
+        # Windows' MIME registry can leave WebP untyped. Set it here without changing other file routes.
+        if path.lower().endswith(".webp") and response.status_code == 200:
+            response.headers["Content-Type"] = "image/webp"
         response.headers["Cache-Control"] = "no-cache"
         return response
 
@@ -166,7 +169,7 @@ class _Feed:
     def snapshot(self) -> tuple[int, dict[str, Any]]:
         version, state = self.hub.snapshot()
         ui_version, ui = self.strip.ui()
-        if ui["collapsed"]:
+        if ui["collapsed"] and state.get("live_enabled") is not False:
             state["strip_ui"] = ui
         theme_version, theme = self.theme.get()
         state["ui_theme"] = theme  # the nav's theme switch (auto / light / dark), the same for every window
@@ -262,8 +265,8 @@ def same_origin(origin: str | None, host: str | None, scheme: str = "http") -> b
 # What the pages of this program expect of the server, bumped when a page needs a route or a field an older server
 # lacks: a page from a newer checkout (or app update) served by an older running program sees a smaller number (or
 # none) on /api/state and the state events and says the program is old and has to be restarted, instead of failing
-# on a 404. 3: state.fit / view.situation, the comps table's MetaTFT rows in /api/home (2026-11-29).
-API = 3
+# on a 404. 4: opt-in live observation and the planning pages.
+API = 4
 
 
 def create_app(
@@ -285,6 +288,8 @@ def create_app(
     layout_store: Any = None,
     collab_list: Callable[[], dict[str, Any]] | None = None,
     collab_act: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    set_mode: Callable[[bool], dict[str, Any]] | None = None,
+    refresh_data: Callable[[], dict[str, Any]] | None = None,
 ) -> FastAPI:
     """``augment_pick(augment_id, offer_id, slot)`` records a panel click (raises ValueError when
     there is no game); ``coach_ask(game_id, question, history)`` returns ``coach.ask``'s dict (raises
@@ -316,6 +321,24 @@ def create_app(
     themes = theme_store or ThemeStore()
     feed = _Feed(hub, strip, themes)  # what /api/state and /api/events send: the hub's state, plus strip_ui while collapsed
 
+    def strip_disabled() -> bool:
+        return set_mode is not None and not hub.snapshot()[1].get("live_enabled")
+
+    mode_lock = threading.Lock()
+
+    def switch_mode(enabled: bool) -> dict[str, Any]:
+        assert set_mode is not None
+        # A strip click can trigger a republish. Reset outside the session lock and serialize
+        # requests from different windows so one session cannot reset the next one's strip.
+        with mode_lock:
+            if enabled and strip_disabled():
+                strip.reset()
+            try:
+                return set_mode(enabled)
+            finally:
+                if not enabled:
+                    strip.reset()
+
     async def own_json(request: Request) -> tuple[dict[str, Any], JSONResponse | None]:
         """A POST's JSON object when it comes from the panel's own origin: (body, None), else ({}, the refusal)."""
         if not same_origin(request.headers.get("origin"), request.headers.get("host"), request.url.scheme):
@@ -339,15 +362,60 @@ def create_app(
     @app.get("/strip")
     def strip_page() -> Any:
         """The strip's page (cloudpeak.stripwin opens it in the always-on-top strip window); 404 without it."""
+        if strip_disabled():
+            return JSONResponse({"error": "未开启实时辅助"}, status_code=409)
         page = WEB_DIR / "strip.html"
         if not page.is_file():
             return JSONResponse({"error": "没有游戏条页面（cloudpeak/web/strip.html）"}, status_code=404)
-        return FileResponse(page, headers={"Cache-Control": "no-cache"})
+        return FileResponse(page, headers={"Cache-Control": "no-cache", "X-Cloudpeak-Mode": "live" if set_mode else "demo"})
 
     @app.get("/api/state")
     def api_state() -> JSONResponse:
         version, state = feed.snapshot()
         return JSONResponse({"version": version, "state": state, "api": API})
+
+    def local_peer(request: Request) -> bool:
+        try:
+            peer = ipaddress.ip_address(request.client.host if request.client else "")
+            return (getattr(peer, "ipv4_mapped", None) or peer).is_loopback
+        except ValueError:
+            return False
+
+    @app.post("/api/data/refresh")
+    async def api_refresh(request: Request) -> JSONResponse:
+        _, bad = await own_json(request)
+        if bad is not None:
+            return bad
+        if not local_peer(request) or request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse({"error": "只允许在本机刷新公开资料"}, status_code=403)
+        if refresh_data is None:
+            return JSONResponse({"error": "此面板不支持在线更新"}, status_code=404)
+        try:
+            result = await asyncio.to_thread(refresh_data)
+        except RuntimeError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        return JSONResponse(result)
+
+    @app.post("/api/mode")
+    async def api_mode(request: Request) -> JSONResponse:
+        """Only the loopback peer may switch modes. Both launchers disable proxy headers."""
+        body, bad = await own_json(request)
+        if bad is not None:
+            return bad
+        if set_mode is None:
+            return JSONResponse({"error": "此面板不支持切换模式"}, status_code=404)
+        if not local_peer(request) or request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse({"error": "请在运行面板的电脑上切换模式"}, status_code=403)
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            return JSONResponse({"error": "enabled 必须是布尔值"}, status_code=400)
+        try:
+            result = await asyncio.to_thread(switch_mode, enabled)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except RuntimeError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        return JSONResponse(result)
 
     @app.get("/api/events")
     async def api_events(request: Request) -> StreamingResponse:
@@ -386,6 +454,8 @@ def create_app(
         body, bad = await own_json(request)
         if bad is not None:
             return bad
+        if strip_disabled():
+            return JSONResponse({"error": "未开启实时辅助"}, status_code=409)
         action, key = body.get("action"), body.get("key")
         if action not in STRIP_ACTIONS:
             return JSONResponse({"error": "action 必须是 " + " / ".join(STRIP_ACTIONS)}, status_code=400)
@@ -398,6 +468,8 @@ def create_app(
         """Where the strip window's page drew its controls last: {collapsed, controls: [{id, rect, key?}], at}."""
         if request.headers.get("sec-fetch-site") == "cross-site":
             return JSONResponse({"error": "来源不匹配"}, status_code=403)
+        if strip_disabled():
+            return JSONResponse({"error": "未开启实时辅助"}, status_code=409)
         return JSONResponse(strip.reported(), headers={"Cache-Control": "no-store"})
 
     @app.post("/api/strip/controls")
@@ -407,6 +479,8 @@ def create_app(
         body, bad = await own_json(request)
         if bad is not None:
             return bad
+        if strip_disabled():
+            return JSONResponse({"error": "未开启实时辅助"}, status_code=409)
         controls = clean_controls(body.get("controls"))
         if controls is None:
             return JSONResponse({"error": "controls 不合法"}, status_code=400)
@@ -421,6 +495,8 @@ def create_app(
         body, bad = await own_json(request)
         if bad is not None:
             return bad
+        if strip_disabled():
+            return JSONResponse({"error": "未开启实时辅助"}, status_code=409)
         x, y = body.get("x"), body.get("y")
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in (x, y)):
             return JSONResponse({"error": "x、y 必须是 0–1 的数"}, status_code=400)

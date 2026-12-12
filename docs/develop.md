@@ -83,7 +83,7 @@
 
 没读到时：等级、经验、概率条那几行写「不在升级经验表里」「不在概率表里」或「对不上」，是代码里的两张表过期了（见下一节）。金币靠一张金币图标的模板，连胜靠火焰的颜色：客户端换了图标或配色，要改代码才能修。读屏的位置都按 16:9 画面的比例标定，在 1080p 和 4K 的存帧上验证过；读屏只认简体中文和英文。
 
-**按窗口截图**：`capture.method: auto`（默认）时 `live` 在对局中自己查（`cloudpeak/autocap.py`，见 [reference.md](reference.md)「截图方式」）：TFT.log 说对局在进行、屏幕上是一回合（读到了顶栏和底栏）、游戏在前台、没被挡住时，每 2 秒顺着一次平常的截图比一次，拿游戏条当遮挡（不开自己的窗口），游戏条展开时 4 次、约 6 秒查完（收起、关着时等它，不开会话、不截），成立就写结论（`made: auto`）、下一次截图起换成按窗口截；游戏被挡住、不在前台时再量「被挡住时还在更新」。Windows 10（build 20348 之前，会话关不掉黄框）上、查到过黄框的 build 上、没有游戏条可当遮挡时（关着、点击穿透）、`capture.method` 不是 `auto` 时不自己查，`doctor` 写明原因。下面的命令是手动复查。`selfcheck --capture` 开着对局（最好在备战阶段，游戏用无边框窗口）逐项查按窗口截图（Windows Graphics Capture）：截不截得到、和屏幕截图一不一样、盖在游戏上的窗口进不进画面、被挡住和不在前台时游戏还画不画、有没有黄框、每帧多少毫秒。它在游戏条的位置盖一块品红色方块约 2 秒（本工具自己的置顶窗口，不抢焦点，点击穿过它，不向游戏发送任何东西）；「被挡住、不在前台时还在更新」那一项要你在 `--wait` 秒内（默认 30）把别的窗口切到前面、盖住游戏至少 25%。退出码 0 = 需要的项都成立，1 = 有一项不成立，2 = 没法查（不写结论，之前的结论不变）。结论写进 `data/capture_check.json`，`capture.method: auto`（默认）从下一次截图起照它办，不用重启面板；它只对这台电脑、这个 Windows 版本和同样的游戏窗口（窗口类、客户区大小、无边框还是带标题栏、显示缩放）有效，换了就回到屏幕截图。安装版托盘的「自检」跑的是同一个检查（不查被挡住那一项）。
+**按窗口截图**：`capture.method: auto`（默认）且已开启实时辅助时，`live` 在对局中自己查（`cloudpeak/autocap.py`，见 [reference.md](reference.md)「截图方式」）：TFT.log 说对局在进行、屏幕上是一回合（读到了顶栏和底栏）、游戏在前台、没被挡住时，每 2 秒顺着一次平常的截图比一次，拿游戏条当遮挡（不开自己的窗口），游戏条展开时 4 次、约 6 秒查完（收起、关着时等它，不开会话、不截），成立就写结论（`made: auto`）、下一次截图起换成按窗口截；游戏被挡住、不在前台时再量「被挡住时还在更新」。Windows 10（build 20348 之前，会话关不掉黄框）上、查到过黄框的 build 上、没有游戏条可当遮挡时（关着、点击穿透）、`capture.method` 不是 `auto` 时不自己查，`doctor` 写明原因。下面的命令是手动复查。`selfcheck --capture` 开着对局（最好在备战阶段，游戏用无边框窗口）逐项查按窗口截图（Windows Graphics Capture）：截不截得到、和屏幕截图一不一样、盖在游戏上的窗口进不进画面、被挡住和不在前台时游戏还画不画、有没有黄框、每帧多少毫秒。它在游戏条的位置盖一块品红色方块约 2 秒（本工具自己的置顶窗口，不抢焦点，点击穿过它，不向游戏发送任何东西）；「被挡住、不在前台时还在更新」那一项要你在 `--wait` 秒内（默认 30）把别的窗口切到前面、盖住游戏至少 25%。退出码 0 = 需要的项都成立，1 = 有一项不成立，2 = 没法查（不写结论，之前的结论不变）。结论写进 `data/capture_check.json`，`capture.method: auto`（默认）从下一次截图起照它办，不用重启面板；它只对这台电脑、这个 Windows 版本和同样的游戏窗口（窗口类、客户区大小、无边框还是带标题栏、显示缩放）有效，换了就回到屏幕截图。安装版托盘的「自检」跑的是同一个检查（不查被挡住那一项）。
 
 ## 每个补丁、每个赛季
 
@@ -95,7 +95,7 @@
 .venv\Scripts\python.exe -m cloudpeak setup
 ```
 
-面板开着时，MetaTFT 和 Blitz 的数据每 6 小时、专家榜单每 12 小时自己刷新；赛季静态数据和图标只在 setup 时取。然后按上一节在第一局做一次自检。
+面板开着时，默认每 6 小时刷新 MetaTFT，每 2 小时刷新 Blitz、TFT Academy 和 OP.GG；赛季静态数据和图标只在 setup 时取。然后按上一节在第一局做一次自检。
 
 **新赛季**：在这个文件夹的 `config.yaml`（没有就新建）里写新赛季的编号，再运行 `setup.bat`：
 
@@ -149,7 +149,7 @@ MetaTFT 现在每个队列的阵容数据是第几赛季（要的是第 19 赛�
 ```yaml
 server: {port: 8770}            # 面板的端口（被占用时换一个；安装版是 app: {port: 8780}）
 strip: {controls: false}        # 游戏条不要按钮，只显示；enabled: false = 不开游戏条
-advisor: {show_live: false}     # 对局中不显示建议，也不开游戏条
+advisor: {show_live: false}     # 禁止从面板开启实时辅助
 set: {key: "19", channel: latest}  # 赛季和数据通道，见「每个补丁、每个赛季」
 capture: {method: screen}       # 只用屏幕截图（默认 auto：对局中自己查过、成立之后按窗口截）
 ```
@@ -160,9 +160,11 @@ capture: {method: screen}       # 只用屏幕截图（默认 auto：对局中�
 
 ## 桌面应用
 
+从 0.3.0 起，`app` 和 `live` 都只启动数据平台。公开资料刷新由 `publicdata.py` 负责，`session.py` 仅在本机确认开启后创建监测器。关闭时等待读取线程退出，关闭游戏条并发布全新的数据状态。默认 `advisor.show_live: true` 允许手动开启，设为 false 禁止开启。托盘自检只查资料和环境。下文的 `doctor`、`selfcheck` 等开发者命令仍可主动访问游戏或屏幕。
+
 `python -m cloudpeak app` 用源代码跑安装包里的那个程序（托盘图标、第一次运行时的准备数据页面、更新提示，然后同 `live`），数据仍在检出的文件夹里；`--selftest` 是托盘「自检」做的检查。打安装包：`py -3.11 tools\build_app.py`（要 Windows 64 位上的 CPython 3.11，别的版本它会说并退出；它自己在 `build\app\venv` 建构建环境、下载便携版的 NSIS 3.11，不装任何东西；`build\` 打完约 670 MB，可以删），细节、实测和没测过的见 [app.md](app.md)。
 
-**快捷方式**：`.venv\Scripts\python.exe -m cloudpeak shortcut install` 在桌面放一个「云巅教练（源代码）」快捷方式（`--start-menu` 放进开始菜单，和 `--desktop` 一起给就两处都放；`--dir 文件夹` 放到别处）。双击它在检出的文件夹里运行 `.venv\Scripts\pythonw.exe -m cloudpeak app`：不开控制台（输出写在 `logs\app.log`），托盘里是程序的图标，全屏版开在它自己的 Edge 窗口里；程序开着时再双击，是把全屏版拿到前面。退出：托盘菜单的「退出」，或 `.venv\Scripts\python.exe -m cloudpeak app --quit`。快捷方式的图标是 `data\cloudpeak.ico`（每次 `install` 按 `cloudpeak\appicon.py` 重写；`remove` 不删它，约 45 KB）。`shortcut status` 读出快捷方式运行的是什么、和这个检出一不一致；`shortcut remove` 删掉。名字和安装版的「云巅教练」分开：安装包装的时候写、卸载的时候删那个名字的快捷方式（桌面和开始菜单，不问），这个不受影响，两个可以同时放着。那里已经有一个同名、打开别的程序的（比如另一个检出的），`install` 不覆盖、`remove` 不删，要加 `--force`。还没有 `.venv` 时 `install` 照样写，但会提醒先运行 `setup.bat`。`live`（`start-panel.bat`、开机启动的 `autostart`）和这个快捷方式打开的 `app` 互相不拦：同时开着时对局里两个都读屏、都记录，可能出现两条游戏条，只开一个；`install` 看到开机启动装着时会提醒。2026-11-28 在作者机器上：用这条命令往一个临时文件夹里写了一个，再用 WScript.Shell 读回（目标、参数、工作目录、图标、说明都对）；`pythonw.exe -m cloudpeak app --no-view --no-tray` 在一个不显示的桌面上跑，1.1–1.7 秒后面板答 200，`--quit` 让它退出（退出码都是 0），输出进了 `logs\app.log`。真正的桌面和开始菜单上没放过，双击快捷方式本身也没试过。
+**快捷方式**：`.venv\Scripts\python.exe -m cloudpeak shortcut install` 在桌面放一个「云巅教练（源代码）」快捷方式（`--start-menu` 放进开始菜单，和 `--desktop` 一起给就两处都放；`--dir 文件夹` 放到别处）。双击它在检出的文件夹里运行 `.venv\Scripts\pythonw.exe -m cloudpeak app`：不开控制台（输出写在 `logs\app.log`），托盘里是程序的图标，全屏版开在它自己的 Edge 窗口里；程序开着时再双击，是把全屏版拿到前面。退出：托盘菜单的「退出」，或 `.venv\Scripts\python.exe -m cloudpeak app --quit`。快捷方式的图标是 `data\cloudpeak.ico`（每次 `install` 按 `cloudpeak\appicon.py` 重写；`remove` 不删它，约 55 KB）。`shortcut status` 读出快捷方式运行的是什么、和这个检出一不一致；`shortcut remove` 删掉。名字和安装版的「云巅教练」分开：安装包装的时候写、卸载的时候删那个名字的快捷方式（桌面和开始菜单，不问），这个不受影响，两个可以同时放着。那里已经有一个同名、打开别的程序的（比如另一个检出的），`install` 不覆盖、`remove` 不删，要加 `--force`。还没有 `.venv` 时 `install` 照样写，但会提醒先运行 `setup.bat`。`live`（`start-panel.bat`、开机启动的 `autostart`）和这个快捷方式打开的 `app` 互相不拦：若同时手动开启两边的辅助，两个都会读屏和记录，可能出现两条游戏条，只开一个；`install` 看到开机启动装着时会提醒。2026-11-28 在作者机器上：用这条命令往一个临时文件夹里写了一个，再用 WScript.Shell 读回（目标、参数、工作目录、图标、说明都对）；`pythonw.exe -m cloudpeak app --no-view --no-tray` 在一个不显示的桌面上跑，1.1–1.7 秒后面板答 200，`--quit` 让它退出（退出码都是 0），输出进了 `logs\app.log`。真正的桌面和开始菜单上没放过，双击快捷方式本身也没试过。
 
 ## 开发
 
@@ -174,9 +176,10 @@ capture: {method: screen}       # 只用屏幕截图（默认 auto：对局中�
 - 测试不联网，也不读写这个文件夹里的 `data/`、`logs/` 和 `config.yaml`（测试自己的数据放在临时目录）。结尾有 `network guard` 和 `write guard` 两行，括号里写着 `all by the guard's own tests` 才是正常。没有本机数据时约半分钟，有几项跳过。按窗口截图的几项测试（`tests/test_wgc.py`、`tests/test_capcheck.py` 里的一项）开一个测试自己的窗口，放在所有显示器下面、从不激活；不在屏幕显示的那个桌面上跑时（远程服务、`CreateDesktop` 建的桌面、锁屏），那里没有桌面合成，它们跳过。
 - 界面版式检查（`tests/ui/`）另外要 Node.js、Microsoft Edge 和本机的真实数据（`data/sets`、`data/ext`，和录下来的对局 `logs/games`：刚跑完 `setup.bat` 的克隆里还没有，要先开着面板打过一局），缺一样就跳过。它用当天的数据拼页面，结果会随数据变：2026-11-27 在一个刚装好的克隆里它报了一处 24 像素的截断（2560×1360，局内合成纹章那一行），同一天换一份数据是 0 处。
 - 依赖：清单在 `pyproject.toml`；锁定的版本在 `requirements.txt`（运行）、`requirements-dev.txt`（测试）、`requirements-coach.txt`（AI 教练），是从一个测试通过的环境生成的，不要手改。升级依赖后：装进 `.venv`、跑测试，再运行 `.venv\Scripts\python.exe tools\lock_requirements.py` 重新生成这三份（加 `--check` 只比较、不写），和 `pyproject.toml` 一起提交。生成用的环境要同时装了测试和 AI 教练两份依赖。
+- 已有公开版本如遇玩家名与旧代码的普通词重名，逐条审阅后可以加 `--public-baseline <已公开的完整提交哈希>`。仅复用同路径上已核实的原行。新行、文件名、提交说明、对局号和 PUUID 仍须检查。
 - 每次推到公开仓库之前：`.venv\Scripts\python.exe tools\publish_check.py`。它列出这次会公开的文件，查机器上的绝对路径、指到仓库外的路径、来自游戏画面的图和其他二进制文件、导入的第三方榜单、代理自己的文件；本机有 `logs/games` 和 `data/local_identity.json` 时再查录下来的对局 id、玩家名和 PUUID（文件内容和文件路径都查）；在没有它们的文件夹里（新的克隆、公开仓库的新文件夹）用 `--private-from <有它们的检出>` 指过去，否则这一项不查，最后一行写 `findings: none (without the private checks: …)`。推送也会带上提交本身，所以它还查这次会推出去的每个提交：作者和提交者的邮箱不是 noreply 地址的报 `commit-email`，提交说明按文件的同样规则查。GitHub 给每个账号一个 noreply 地址（`users.noreply.github.com` 下），用它做提交，个人邮箱就不会出现在公开仓库里；用哪个身份由你定（报了 `commit-email` 又想换：`git config user.email <noreply 地址>`，再改写还没推出去的那几个提交）。作者这个私人仓库的历史本身会报 `commit-email` 和 `machine-path`：它不推出去，公开仓库从新的首提交开始。只查文件、不查提交（比如检查一个历史不会推出去的分支）：加 `--no-commits`。只说在哪个文件哪一行、是哪一类，不打印值；有发现时退出码 1。测试里也跑不需要私人数据的那一半。它按形状找，是一张网，不是证明：换了写法的内容拦不住（压缩后再编码的图、拆成几段拼起来的路径、写成代码或文字的榜单）。所以推送前还要用 `--list` 把要公开的文件清单看一遍。公开仓库从一个新的首提交开始，步骤见 [maintainer-notes.md](maintainer-notes.md)。
 - 发布：GitHub Release 的标签是 `v<版本>`（`cloudpeak/__init__.py` 的 `__version__`），附件的名字必须正好是 `CloudpeakCoach-Setup.exe`：README 的下载链接（`releases/latest/download/CloudpeakCoach-Setup.exe`）和程序的更新检查（比较 `tag_name` 和 `__version__`）都靠它；安装包里 NOTICE.txt 写的源代码出处也是这个标签。
 - `.bat` 文件只能有 ASCII 字符、CRLF 换行：cmd 读带中文的批处理会跳行，有测试守着。安装过程中给人看的中文在 `tools\install.py`、`tools\no-python.txt`、`tools\no-venv.txt` 里。
 - 面板、游戏条、对账页上给玩家看的话要是说到该做什么（「运行 python -m cloudpeak …」），安装版里要换成安装版能做的：用 `cloudpeak/config.py` 的 `for_player(源代码版的说法, 安装版的说法)`（安装版的说法用 `APP_REFETCH`「从托盘图标的菜单点「重新取数据」」、`APP_SELFTEST`「开着对局从托盘图标的菜单点「自检」」），它按 `config.is_app()` 选一句：只有安装版里有 `cloudpeak/_build.py`。`tests/test_app_texts.py` 守着：面板读的那些模块里，每个写到 `python -m cloudpeak` 的字符串都要是 `for_player` 的第一个参数，`web/` 的页面里不能自己写这条命令。命令行、doctor、selfcheck、setup 和回放是源代码版自己的；安装版的自检把 doctor 的提示换成安装版的做法（`desktop.app_hints`）。
-- 图标：程序、安装包、托盘和快捷方式的图标，网页的标签页图标，README 顶上的字标，都出自 `cloudpeak/appicon.py` 里的同一份几何（见 [app.md](app.md#图标)）。.ico 由代码画；`cloudpeak/web/logo.svg`、`docs/wordmark-light.svg`、`docs/wordmark-dark.svg` 是用同一份数字写出的 SVG 文字文件：改了数字运行 `.venv\Scripts\python.exe -m cloudpeak.appicon` 重写它们，`tests/test_desktop.py` 守着提交的文件和代码一致。仓库里不放图片文件（`publish_check` 拦二进制文件）；字标里的字用读者系统里的字体，不带字体文件。
+- 图标：程序、安装包、托盘和快捷方式的图标，网页的标签页图标，README 顶上的字标，都出自 `cloudpeak/appicon.py` 里的同一份几何（见 [app.md](app.md#图标)）。.ico 由代码画；`cloudpeak/web/logo.svg`、`docs/wordmark-light.svg`、`docs/wordmark-dark.svg` 是用同一份数字写出的 SVG 文字文件：改了数字运行 `.venv\Scripts\python.exe -m cloudpeak.appicon` 重写它们，`tests/test_desktop.py` 守着提交的文件和代码一致。仅允许两张经过 SHA-256 校验的原创主题背景图，其余图片不可提交；字标里的字用读者系统里的字体，不带字体文件。
 - 模块分工、面板每一块的算法、时间线记录的格式：[reference.md](reference.md)。作者自己的待办：[maintainer-notes.md](maintainer-notes.md)。

@@ -55,7 +55,7 @@ def menu_items(update_version: str | None = None, busy: bool = False) -> list[It
         items.append(Item(UPDATE, f"有新版本 {update_version}（下载安装包）"))
     items += [Item(0), Item(REFETCH, "重新取数据（游戏更新补丁之后）", enabled=not busy),
               Item(EXPORT, "导出数据包（发给取不到数据的朋友）", enabled=not busy), Item(IMPORT, "导入数据包（朋友发来的）", enabled=not busy),
-              Item(SELFTEST, "自检（开着对局时也查按窗口截图）"), Item(0), Item(QUIT, "退出")]
+              Item(SELFTEST, "自检（仅检查数据与环境）"), Item(0), Item(QUIT, "退出")]
     return items
 
 

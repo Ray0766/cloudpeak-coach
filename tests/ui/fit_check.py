@@ -148,9 +148,20 @@ def serve(states: dict[str, dict[str, Any]], port: int = PORT, web: str | None =
         store = real_store(None)
         store.set(theme)
         server_mod.ThemeStore = lambda *a, **k: store
+    def change_fixture_mode(enabled):
+        # UI exercise only: publish a fixture through the real endpoint. Never create a game observer.
+        state = dict(states["platform"], ts=time.time(), live_enabled=enabled, advice_enabled=enabled, plan=plan.get())
+        hub.publish(state)
+        return {"ok": True, "live_enabled": enabled, "live_available": True}
+
+    def fixture_plan_saved():
+        if "platform" in states:
+            hub.publish(dict(hub.snapshot()[1], plan=plan.get()))
+
     try:
-        app = _build_app(ctx["cfg"], ctx["set_key"], ctx["setdata"], hub, plan, ctx["cache"], lambda: None,
-                         get_bundles=lambda: (ctx["bundle"], ctx["blitz"]), augment_pick=lambda *a: {"ok": True}, anonymize=True)
+        app = _build_app(ctx["cfg"], ctx["set_key"], ctx["setdata"], hub, plan, ctx["cache"], fixture_plan_saved,
+                         get_bundles=lambda: (ctx["bundle"], ctx["blitz"]), augment_pick=lambda *a: {"ok": True},
+                         set_mode=change_fixture_mode if "platform" in states else None, anonymize=True)
     finally:
         server_mod.ThemeStore = real_store
 
@@ -291,6 +302,12 @@ def main() -> int:
     states: dict[str, Any] = {n: build(n) for n in names}
     states["_ctx"] = ctx
     runs = []
+    if "platform" in pages or "lobby" in pages:
+        states["platform"] = dict(states.get("nogame") or build("nogame"), live_enabled=False,
+                                  live_available=True, advice_enabled=False, capture={}, plan=[])
+        keys = ("explore", "collab", "planner", "recipes", "traits", "odds") if "platform" in pages else ("explore",)
+        runs += [{"name": "data-" + key, "page": "/" if key == "explore" else "/#" + key,
+                  "state": "platform"} for key in keys]
     if "full" in pages:
         runs += [{"page": "/", "state": n} for n in names]
         runs += [dict(r) for r in GAME_RUNS if r["state"] in names]
@@ -319,10 +336,13 @@ def main() -> int:
         # used to allow and came to nothing, so the time allowed grows with the job (8 s a page, at least 30 minutes)
         proc = subprocess.run([node, str(HERE / "fit_measure.js"), str(job)], capture_output=True, encoding="utf-8", errors="replace",
                               timeout=max(1800, 8 * len(runs) * len(sizes)))
-        if proc.returncode != 0:
-            print(proc.stderr, file=sys.stderr)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            print(f"fit_measure.js exited with code {proc.returncode} without a usable report.\n{proc.stderr}", file=sys.stderr)
             return 2
         results = json.loads(proc.stdout.strip().splitlines()[-1])["results"]
+        if len(results) != len(runs) * len(sizes):
+            print(f"Incomplete measurements: {len(results)} of {len(runs) * len(sizes)} pages", file=sys.stderr)
+            return 2
     finally:
         if server is not None:
             server.should_exit = True

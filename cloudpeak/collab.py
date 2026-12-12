@@ -39,6 +39,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
@@ -371,7 +372,7 @@ class Choice:
 
 
 def state_block(groups: dict[str, Any] | None, choice: dict[str, Any] | None, lk: Any,
-                slots: list[list[str]] | None = None) -> dict[str, Any]:
+                slots: EmblemSlots | None = None) -> dict[str, Any]:
     """The panel's ``collab`` block: this game's choice and, for the chosen group, its units and numbers (the list itself:
     ``GET /api/collab``, ``list_payload``); with the hand's emblems (``emblem_slots``) and a chosen group, ``jazz``: the
     key of its 爵士乐 card (``jazz_key``) and the emblems it counts, else None."""
@@ -381,7 +382,13 @@ def state_block(groups: dict[str, Any] | None, choice: dict[str, Any] | None, lk
     g = group_of(groups, ch.get("chosen"))
     jazz = None
     if g is not None and slots and JAZZ.get(str(groups.get("set_key") or "")) in lk.traits:
-        jazz = {"key": jazz_key(g["no"], slots), "emblems": [[{"trait": t, "name": lk.trait_name(t)} for t in s] for s in slots]}
+        key = jazz_key(g["no"], slots)
+        # Only show choices that fit in the card key. With shared components the options are linked across columns.
+        parsed = parse_key(key, lk)
+        shown = parsed[1] if parsed else None
+        if shown:
+            jazz = {"key": key, "linked": isinstance(shown, LinkedEmblems),
+                    "emblems": [[{"trait": t, "name": lk.trait_name(t)} for t in s] for s in _columns(shown)]}
     return {"available": True, "source": groups["source"], "updated": groups.get("updated"), "patch": groups.get("patch"),
             "count": len(groups["groups"]), **ch,
             "group": group_payload(g, groups, lk) if g is not None else None, "jazz": jazz}
@@ -449,7 +456,8 @@ def choose_view(g: dict[str, Any]) -> dict[str, Any]:
 
 def _unit_avg(uid: str, unit_items: dict[str, Any] | None) -> float | None:
     s = ((unit_items or {}).get("units") or {}).get(uid)
-    return float(s["avg_place"]) if isinstance(s, dict) and isinstance(s.get("avg_place"), (int, float)) else None
+    avg = s.get("avg_place") if isinstance(s, dict) else None
+    return float(avg) if type(avg) in (int, float) and 1 <= avg <= 8 else None
 
 
 def carry_share(uid: str, unit_items: dict[str, Any] | None) -> float:
@@ -595,28 +603,84 @@ def stars(uid: str, lk: Any) -> int:
     return 2 if isinstance(cost, int) and 0 < cost <= TWO_STAR_MAX_COST else 1
 
 
-def emblem_slots(hand: dict[str, Any] | None) -> list[list[str]]:
-    """The 转职 emblems of the hand (``comps.hand_context``) as the 爵士乐 board takes them: one slot per emblem held ([its
-    trait]) and one per Spatula / Frying Pan in hand with the emblems it can make with what is in hand (the search picks one)."""
+@dataclass(frozen=True)
+class LinkedEmblems:
+    """Complete, mutually exclusive sets of emblems when two bases compete for the same component."""
+
+    combos: tuple[tuple[str, ...], ...]
+
+
+EmblemSlots = list[list[str]] | LinkedEmblems
+
+
+def _columns(slots: EmblemSlots) -> list[list[str]]:
+    """The picker shows one column per emblem. The search must use the complete combinations for linked slots."""
+    if isinstance(slots, LinkedEmblems):
+        return [list(dict.fromkeys(column)) for column in zip(*slots.combos)]
+    return slots
+
+
+def emblem_slots(hand: dict[str, Any] | None) -> EmblemSlots:
+    """Held emblems and the maximum number craftable together. Reserve each physical half of a recipe once."""
     slots = [[e["trait"]] for e in (hand or {}).get("emblems") or [] if isinstance(e, dict) and e.get("trait")]
-    by_base: dict[Any, list[str]] = {}
-    for c in (hand or {}).get("craftable") or []:
-        if isinstance(c, dict) and c.get("kind") == "emblem" and c.get("trait"):
-            opts = by_base.setdefault(c.get("base_slot"), [])
-            if c["trait"] not in opts:
-                opts.append(c["trait"])
-    return slots + [o for o in by_base.values() if o]
+    recipes = [(c.get("base_slot"), c.get("partner_slot", ("recipe", i)), c["trait"])
+               for i, c in enumerate((hand or {}).get("craftable") or [])
+               if isinstance(c, dict) and c.get("kind") == "emblem" and c.get("trait")]
+    bases = list(dict.fromkeys(b for b, _, _ in recipes))
+    partners = list(dict.fromkeys(p for _, p, _ in recipes))
+    if len(partners) == len(recipes):  # no component is shared, including the ordinary one-base case
+        return slots + [list(dict.fromkeys(t for b, _, t in recipes if b == base)) for base in bases]
+
+    # A bipartite matching of physical slots. Walk the larger side once, tracking used copies on the smaller
+    # side. All paths with the same used copies have the same remaining options, so keep at most the search
+    # budget of distinct trait sets per state. Two copies of the same component may make two identical emblems.
+    if len(partners) < len(bases):
+        recipes = [(p, b, t) for b, p, t in recipes]
+    rows: dict[Any, list[tuple[Any, str]]] = {}
+    for column, row, trait in recipes:
+        rows.setdefault(row, []).append((column, trait))
+    states: dict[frozenset, dict[tuple[str, ...], None]] = {frozenset(): {(): None}}
+    for options in rows.values():
+        nxt = {used: dict(paths) for used, paths in states.items()}  # skip this copy
+        for used, paths in states.items():
+            for column, trait in options:
+                if column in used:
+                    continue
+                out = nxt.setdefault(used | {column}, {})
+                for path in paths:
+                    if len(out) >= JAZZ_COMBOS:
+                        break
+                    out[tuple(sorted((*path, trait)))] = None
+        states = nxt
+    n = max(map(len, states))
+    choices = dict.fromkeys(path for used, paths in states.items() if len(used) == n for path in paths)
+    if n == 1:  # one partner for several bases: the recipes are alternatives in a single slot
+        return slots + [[choice[0] for choice in choices]]
+    if len(choices) == 1:
+        return slots + [[t] for t in next(iter(choices))]
+    held = tuple(s[0] for s in slots)
+    return LinkedEmblems(tuple(held + choice for choice in itertools.islice(choices, JAZZ_COMBOS)))
 
 
 def _token(tid: str) -> str:
     return tid[3:] if tid.startswith("DA_") else tid
 
 
-def jazz_key(no: int, slots: list[list[str]]) -> str:
+def jazz_key(no: int, slots: EmblemSlots) -> str:
     """The card key of group ``no``'s 爵士乐 board with these emblem slots: ``collab:<no>:jazz:<slot>+<slot>``, a slot its
-    traits joined by "." (without the "DA_"); options past ``KEY_MAX`` characters are left out."""
+    traits joined by "." (without the "DA_"). Linked slots list whole combinations separated by ":"; options
+    past ``KEY_MAX`` characters are left out."""
     key = f"collab:{no}:jazz:"
     parts: list[str] = []
+    if isinstance(slots, LinkedEmblems):
+        for combo in slots.combos:
+            part = "+".join(map(_token, combo))
+            if len(key + ":".join(parts + [part])) > KEY_MAX:
+                break
+            parts.append(part)
+        if parts:
+            return key + ":".join(parts)
+        slots = [[t] for t in slots.combos[0]]  # even one set overflows: keep a feasible subset
     for s in slots:
         opts: list[str] = []
         for t in s:
@@ -629,9 +693,9 @@ def jazz_key(no: int, slots: list[list[str]]) -> str:
     return key + "+".join(parts)
 
 
-def parse_key(key: str, lk: Any) -> tuple[int, list[list[str]] | None] | None:
-    """(group number, emblem slots: None for the plain comp "collab:<n>", a list for "collab:<n>:jazz:..."), None for a key
-    that is neither; a trait the set data does not have is left out."""
+def parse_key(key: str, lk: Any) -> tuple[int, EmblemSlots | None] | None:
+    """(group number, emblem slots) or None for an invalid key. Skip unknown independent options but reject
+    incomplete combinations, which cannot be mixed with other rows."""
     parts = str(key or "").split(":", 3)
     if len(parts) < 2 or parts[0] != "collab":
         return None
@@ -643,28 +707,38 @@ def parse_key(key: str, lk: Any) -> tuple[int, list[list[str]] | None] | None:
         return no, None
     if parts[2] != "jazz":
         return None
+
+    def expand(token: str) -> str:
+        return "DA_" + token if "DA_" + token in lk.traits else token
+
+    payload = parts[3] if len(parts) > 3 else ""
+    if ":" in payload:
+        combos = tuple(tuple(map(expand, row.split("+"))) for row in payload.split(":"))
+        if len(combos) > JAZZ_COMBOS or any(len(row) != len(combos[0]) or any(t not in lk.traits for t in row) for row in combos):
+            return None
+        return no, LinkedEmblems(combos)
     slots = []
-    for s in (parts[3] if len(parts) > 3 else "").split("+"):
-        opts = [t for t in (("DA_" + x) if ("DA_" + x) in lk.traits else x for x in s.split(".") if x) if t in lk.traits]
+    for s in payload.split("+"):
+        opts = [t for t in map(expand, s.split(".")) if t in lk.traits]
         if opts:
             slots.append(opts)
     return no, slots
 
 
-def _place_of(unit_items: dict[str, Any] | None) -> Callable[[str], float]:
-    """A unit's placement for comparing two boards: its own average (MetaTFT), else FILL_MEAN_PLACE. One source for every
-    unit: op.gg's averages of a member or an Often added unit are on this group's boards only (the group's own average
-    in them), MetaTFT's on every board, so mixing the two would favour the board with fewer op.gg units."""
-
-    def place(uid: str) -> float:
-        avg = _unit_avg(uid, unit_items)
-        return avg if avg is not None else FILL_MEAN_PLACE
-    return place
-
-
-def board_place(units: Iterable[str], holders: Iterable[str], place: Callable[[str], float]) -> float | None:
-    """The board's statistics: the mean placement (``_place_of``) of its units but 娑娜 (she is on both boards)."""
-    vals = [place(u) for u in units if u not in set(holders)]
+def board_place(units: Sequence[str], holders: Iterable[str], unit_items: dict[str, Any] | None) -> float | None:
+    """Compare complete boards only, with measured MetaTFT placements for every unit except 娑娜. The fallback
+    in the search and op.gg averages conditional on playing 合奏 are not unit statistics for this comparison."""
+    if len(units) != BOARD_SIZE:
+        return None
+    skip = set(holders)
+    vals = []
+    for u in units:
+        if u in skip:
+            continue
+        avg = _unit_avg(u, unit_items)
+        if avg is None:
+            return None
+        vals.append(avg)
     return round(sum(vals) / len(vals), 3) if vals else None
 
 
@@ -686,7 +760,7 @@ def _place_emblems(board: list[str], combo: Sequence[str], traits: dict[str, lis
 
 
 def jazz_plan(g: dict[str, Any], groups: dict[str, Any], unit_items: dict[str, Any] | None, lk: Any,
-              slots: list[list[str]]) -> dict[str, Any] | None:
+              slots: EmblemSlots) -> dict[str, Any] | None:
     """Group ``g``'s 爵士乐 board: ``plan``'s core (娑娜 and the group's units of the view), at least JAZZ_MIN 爵士乐, then
     the units of the shop (not the group's others, not the unlock-only ones) that make the most active traits
     (``counted_traits``) with one emblem of each slot on a unit without its trait and 娑娜 guesting the band that opens one
@@ -713,12 +787,14 @@ def jazz_plan(g: dict[str, Any], groups: dict[str, Any], unit_items: dict[str, A
     starry = {idx[s] for s in STAR_TRAITS.get(set_key, ()) if s in idx}
     holders, core = base["holders"], list(base["core"])
     extra = {u: [trait] for u in g["units"]} if trait else {}
-    place = _place_of(unit_items)
     pool = [c.id for c in lk.setdata.champions if c.shop_unit and isinstance(c.cost, int) and c.cost > 0 and not unlock_only(c.id, lk)
             and c.id not in core and c.id not in g["units"]]
     own = {u: list(dict.fromkeys(lk.unit_traits(u) + extra.get(u, []))) for u in core + pool}
     ut = {u: [i for t in own[u] if t in idx for i in [idx[t]] * (stars(u, lk) if idx[t] in starry else 1)] for u in own}
-    pl = {u: place(u) for u in pool}
+    # Missing data stays neutral while exploring boards. Never publish this estimate as a measured placement.
+    pl = {u: _unit_avg(u, unit_items) or FILL_MEAN_PLACE for u in own}
+    core_places = [pl[u] for u in core if u not in holders]
+    core_total = sum(core_places)
     rates = jazz_rates(lk, jazz)
     free = BOARD_SIZE - len(core)
 
@@ -735,7 +811,8 @@ def jazz_plan(g: dict[str, Any], groups: dict[str, Any], unit_items: dict[str, A
         n = active(c) + band_gain(c)
         tier = max((b for b in rates if b <= c[ji]), default=None)
         hp = rates[tier][0] * n if tier is not None else 0.0
-        return (n, hp, -(board_place(list(core) + list(key), holders, place) or FILL_MEAN_PLACE))
+        mean = (core_total + sum(pl[u] for u in key)) / (len(core_places) + len(key))
+        return (n, hp, -round(mean, 3))
 
     def swap(c: list[int], out: Sequence[str], into: Sequence[str]) -> list[int]:
         c = c[:]
@@ -769,7 +846,8 @@ def jazz_plan(g: dict[str, Any], groups: dict[str, Any], unit_items: dict[str, A
         return tuple(sorted(cur)), c, v
 
     found: list[tuple[tuple[float, ...], tuple[str, ...], tuple[str, ...], list[int]]] = []
-    for combo in itertools.islice(itertools.product(*slots), JAZZ_COMBOS) if slots else [()]:
+    combos = slots.combos if isinstance(slots, LinkedEmblems) else itertools.product(*slots)
+    for combo in itertools.islice(combos, JAZZ_COMBOS):
         start = [0] * len(names)
         for u in core:
             for i in ut[u]:
@@ -847,15 +925,17 @@ def jazz_plan(g: dict[str, Any], groups: dict[str, Any], unit_items: dict[str, A
     rate = rates.get(tier) if tier is not None else None
     base_c = tally(base["units"], base["extra_traits"])
     base_on = active(base_c) + band_gain(base_c)  # the plain comp: no emblem, 娑娜 guesting as well
-    me, them = board_place(board, holders, place), board_place(base["units"], holders, place)
+    me = board_place(board, holders, unit_items)
+    them = board_place(base["units"], holders, unit_items)
+    first = None if me is None or them is None else round(me - them, 3) <= JAZZ_TIE
     return {**base, "often": [], "fill": [u for u in added if jazz not in own[u]], "jazz_units": [u for u in added if jazz in own[u]],
             "units": board, "extra_traits": extra2, "carries": carries,
             "jazz": {"trait": jazz, "active": len(on), "traits": [{"trait": t, "count": k} for t, k in on], "count": jc, "tier": tier,
                      "rate": list(rate) if rate else None, "hp": round(rate[0] * len(on), 2) if rate else None,
                      "amp": round(rate[1] * len(on), 2) if rate else None, "band": band,
-                     "emblems": [{"trait": t, "unit": u} for t, u in placed], "slots": slots,
+                     "emblems": [{"trait": t, "unit": u} for t, u in placed], "slots": _columns(slots),
                      "place": me, "base": {"active": base_on, "place": them},
-                     "first": me is not None and them is not None and me <= them + JAZZ_TIE}}
+                     "first": first}}
 
 
 

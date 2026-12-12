@@ -85,6 +85,14 @@ class StripControls:
         t = (self._get_state() or {}).get("target")
         return t if isinstance(t, dict) and t.get("found") and t.get("key") else None
 
+    def reset(self) -> None:
+        """The live strip closed. Its hit boxes, next-comp ring and collapsed tab expire together."""
+        with self._lock:
+            self._controls, self._reported, self._ring = [], None, None
+            if self._collapsed:
+                self._collapsed = False
+                self._version += 1
+
     def _locked(self) -> str | None:
         return next((p[len(LOCK_PREFIX):] for p in self._plan.get() if p.startswith(LOCK_PREFIX)), None)
 

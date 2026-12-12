@@ -2,7 +2,7 @@
 
 // The home page: the full view out of a game (phase none, and once you are out), drawn by app.js through
 // renderHome(root, state, phase, stale, opts). 开局准备: the app's bar (nav.js appBar: 云巅教练, where the game stands, the nav
-// of nine items) and three blocks - 上一局 (once out, or after a game: the place and the review page), 准备好了没有 (how fresh
+// of nine items) and the preparation workspace (prep.js) - 上一局 (once out, or after a game: the place and the review page), 准备好了没有 (how fresh
 // the data is, the connection, the screen readings) and 赛前置顶 (the pins, in order). Its lists: 阵容表 #comps (the comps by
 // tier as square carry portraits: the 统计 list - Blitz's tiers and the MetaTFT comps no Blitz comp links to, placed by
 // their average place - and the 专家梯度 list; a portrait opens its card under the tiers, 置顶 there), 一图流 #cards,
@@ -17,12 +17,9 @@
 const renderHome = (() => {
   const BROWSER = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
   const VIEWS = { home: '首页', comps: '阵容表', cards: '一图流', augments: '海克斯评级', items: '装备' };
-  const TIERS = ['S', 'A', 'B', 'C', 'D'];
+  const TIERS = ['S', 'A', 'B', 'C', 'D', 'X'];
   const ITEM_KINDS = [['artifact', '神器'], ['emblem', '纹章'], ['completed', '成装'], ['radiant', '光明']];
-  const DIFF = { 1: '简单', 2: '中等', 3: '困难' };
   const RETRY_MS = 30000;
-  const OLD_H = 24;  // a source's data older than this many hours is said as 偏旧 (the panel refreshes MetaTFT / Blitz every 6 h)
-
   const S = {
     node: null,          // div.home while mounted in #app
     els: {},
@@ -41,7 +38,7 @@ const renderHome = (() => {
     game: false,         // a list drawn during a game (app.js): the bar starts with 回到对局
     // the comps table's filters (the page's and the layer's); sel: the comp whose card shows under the tiers on the page
     // (undefined: the first pinned one, else the first; null: closed)
-    comps: { text: '', cost: null, unit: null, trait: null, list: 'stats', sel: undefined },
+    comps: { text: '', cost: null, unit: null, trait: null, list: null, sel: undefined },
     compsPage: null,     // the page's table (#comps) while drawn: {tools, search, list, detail, game: false}
     compsLayer: null,    // the layer's table over a game page (comptable.js): {..., game: true, onPick}
     augs: { text: '', letter: '' },
@@ -56,8 +53,7 @@ const renderHome = (() => {
   // ------------------------------------------------------------ data
 
   function dataStamp(st) {
-    const set = st.set || {};
-    return JSON.stringify([set.key, set.sheets_updated, set.sheets_status, (st.blitz || {}).fetched_at, (st.recommend || {}).fetched_at]);
+    return dataRevision(st);
   }
 
   async function load(stamp) {
@@ -68,7 +64,7 @@ const renderHome = (() => {
       try { d = await r.json(); } catch (e) { d = null; }
       if (routeMissing(r, d)) noteRouteMissing();  // an older running program (core.js oldProgram)
       if (r.ok && d && Array.isArray(d.comps)) {
-        S.data = d;
+        if (!S.st || dataStamp(S.st) === stamp) S.data = d;
         S.error = null;
         setAugInfo(d.augments);  // the comp card's augment tooltips (card.js)
         S.gallery = {};  // new bundles: the cards are built again when shown
@@ -79,6 +75,7 @@ const renderHome = (() => {
       S.error = '首页数据读取失败：' + e;
     }
     S.loading = false;
+    if (S.st && dataStamp(S.st) !== stamp) { load(dataStamp(S.st)); return; }
     S.dataKey = stamp;
     S.ver += 1;
     S.index = null;
@@ -87,27 +84,9 @@ const renderHome = (() => {
     if (S.compsLayer && S.compsLayer.list.isConnected) drawCompsHost(S.compsLayer);  // the layer over a game page
   }
 
-  // every id a pin may hold -> the comp (the stats comps first, then the sheet's; a sheet comp also by "academy:<id>",
-  // as the comps table pins it)
-  function compIndex() {
-    if (S.index) return S.index;
-    const map = {};
-    const d = S.data || {};
-    (d.comps || []).forEach((c) => c.ids.forEach((id) => { map[id] = c; }));
-    // a pinned copy merged into another comp's entry (stat_comps' variants) is still found, as itself
-    (d.comps || []).forEach((c) => (c.variants || []).forEach((v) => (v.ids || [v.key]).forEach((id) => { if (!map[id]) map[id] = Object.assign({ units: [], traits: [], variants: [] }, v); })));
-    (d.sheet || []).forEach((c) => c.ids.concat(c.card ? [c.card] : []).forEach((id) => { if (!map[id]) map[id] = c; }));
-    S.index = map;
-    return map;
-  }
-
   function isPinned(ids) { const pins = planPins(); return ids.some((id) => pins.includes(id)); }
 
-  function togglePins(ids, key) {
-    const pins = planPins();
-    const have = ids.filter((id) => pins.includes(id));
-    return savePlan(have.length ? T.plan.filter((x) => !have.includes(x)) : T.plan.concat([key]));
-  }
+  function togglePins(ids, key) { return togglePin(key, ids); }
 
   // ------------------------------------------------------------ small pieces
 
@@ -118,25 +97,6 @@ const renderHome = (() => {
     if (isNum(c.avg_place)) bits.push('均名 ' + c.avg_place.toFixed(2));
     if (isNum(c.top4)) bits.push('前四 ' + pct(c.top4));
     return bits.join(' · ');
-  }
-
-  function styleName(s) { return levelName(String(s || '').replace(/(\d)-Cost/gi, '$1 费')); }
-
-  // a champion in a hexagon (the carry on a tile); its name when no portrait is cached
-  function hexFace(u, cls) {
-    const box = el('span', 'h-hex ' + costClass(u && u.cost) + (cls ? ' ' + cls : ''));
-    const name = (u && u.name) || '';
-    box.title = name;
-    if (u && hasIcon('champions', u.id)) {
-      const img = el('img');
-      img.alt = name;
-      img.src = iconUrl('champions', u.id);
-      box.appendChild(img);
-    } else {
-      box.classList.add('no-icon');
-      box.appendChild(el('span', 'h-hex-name', name || '?'));
-    }
-    return box;
   }
 
   // an icon that loads when scrolled to (long lists); the name when none is cached
@@ -150,8 +110,6 @@ const renderHome = (() => {
     return img;
   }
 
-  function badge(text, cls) { return el('span', 'h-badge' + (cls ? ' ' + cls : ''), text); }
-
   function letter(l, cls) { return el('span', 'h-letter l-' + String(l || 'q').replace(/[^A-Za-z]/g, '') + (cls ? ' ' + cls : ''), l || '–'); }
 
   // a unit an item suits, its letter in the corner (装备 #items)
@@ -159,18 +117,6 @@ const renderHome = (() => {
     const c = add(el('span', 'h-holder'), face(h.id, h.name, { cost: h.cost, size: 36 }), letter(h.letter, 'corner'));
     c.title = h.name + ' 带它：' + h.letter + ' 级（比它平时的均名好 ' + (isNum(h.gain) ? h.gain.toFixed(2) : '?') + ' 名）';
     return c;
-  }
-
-  // a panel (app.css app-panel): title, badge, subtitle, a link on the right
-  function panel(cls, title, badgeText, sub, right) {
-    const p = el('section', 'h-panel ' + cls + ' app-panel');
-    const head = el('div', 'h-phead');
-    const t = add(el('div', 'h-ptitle'), el('h2', '', title), badgeText ? badge(badgeText) : null);
-    add(head, add(el('div', 'h-pleft'), t, sub ? el('div', 'h-psub', sub) : null), right || null);
-    p.appendChild(head);
-    p.body = el('div', 'h-pbody');
-    p.appendChild(p.body);
-    return p;
   }
 
   function msg(text, cls) { return el('div', 'h-msg' + (cls ? ' ' + cls : ''), text); }
@@ -262,7 +208,7 @@ const renderHome = (() => {
       if (host) host.scrollTop = top;
     }
     if (S.view === 'comps' && S.comps.sel && S.data) {
-      const c = (S.data.comps || []).concat(S.data.sheet || []).find((x) => x.key === S.comps.sel);
+      const c = catalogRows(S.data).find((x) => x.key === S.comps.sel);
       if (c && changed.has(c.card)) drawRankDetail(c);
     }
     layoutSaved(card);
@@ -308,7 +254,9 @@ const renderHome = (() => {
     const m = S.modal;
     const pinned = isPinned(m.pinIds);
     const bar = el('div', 'h-modal-bar');
-    add(bar, el('span', 'h-modal-hint', pinned ? '已在赛前置顶里' : '置顶后每局按它算'), el('span', 'grow'),
+    const hint = S.st.live_enabled === false ? (pinned ? '已收藏到数据大厅' : '置顶后同步到我的收藏') :
+      (pinned ? '已在赛前置顶里' : '置顶后每局按它算');
+    add(bar, el('span', 'h-modal-hint', hint), el('span', 'grow'),
       btn('关闭', 'app-btn ghost h-close', closeCard, '关闭（Esc）'));
     return bar;
   }
@@ -316,7 +264,14 @@ const renderHome = (() => {
   // 置顶 / 取消置顶 as the card head's main action (the reference's gold button top right)
   function pinActs(ids, key) {
     const pinned = isPinned(ids);
-    return [btn(pinned ? '取消置顶' : '置顶', pinned ? '' : 'solid', () => togglePins(ids, key), pinned ? '从赛前置顶里移除这套' : '加入赛前置顶：下一局按它算')];
+    const act = S.st.live_enabled === false && !S.game && catalogRows(S.data).find(c => c.key === key || c.card === key);
+    const simulate = act ? btn('模拟阵容', '', () => {
+      const card = S.modal?.card || S.gallery[act.card];
+      closeCard();
+      const positions = new Map((card?.units || []).map(u => [u.id, u.pos]));
+      hub.simulate({ ...act, units: act.units.map(u => ({ ...u, pos: positions.get(u.id) ?? u.pos })) });
+    }) : null;
+    return [simulate, btn(pinned ? '取消置顶' : '置顶', pinned ? '' : 'solid', () => togglePins(ids, key), pinned ? '从赛前置顶里移除这套' : '加入赛前置顶：下一局按它算')];
   }
 
   function drawModal() {
@@ -419,12 +374,12 @@ const renderHome = (() => {
     // between games the view names one reading only: the client log, when the screen shows a game it does not name
     const unread = S.phase === 'none' ? (T.view.readings || {}) : {};
     const stage = (T.view.tempo || {}).stage || (st.advice || {}).stage || '';
-    const key = JSON.stringify([S.phase, S.game, S.view, stage, S.stale, st.demo_phase || null, out, unread.line || null, oldProgram()]);
+    const key = JSON.stringify([S.phase, S.game, S.view, stage, S.stale, st.demo_phase || null, out, unread.line || null, oldProgram(), st.live_enabled, st.live_available]);
     if (S.keys.status === key) return;
     S.keys.status = key;
     S.els.old.hidden = !oldProgram();
     const where = S.game ? '对局中' + (stage ? ' · ' + stage : '') : out ? '已出局' + (out.standing ? ' · 第 ' + out.standing + ' 名' : '') : '不在对局中';
-    const status = [el('span', 'app-where h-where' + (out ? ' out' : '') + (S.game ? ' game' : ''), where)];
+    const status = [el('span', 'app-where h-where' + (out ? ' out' : '') + (S.game ? ' game' : ''), st.live_enabled === false ? '数据模式' : where)];
     if (S.stale) status.push(el('span', 'h-stale', S.stale));
     if (unread.line) { const u = el('span', 'h-unread', unread.line); u.title = unread.title || unread.line; status.push(u); }
     if (st.demo_phase) status.push(el('span', 'h-pill', '演示'));
@@ -433,174 +388,7 @@ const renderHome = (() => {
     S.els.bar.appendChild(appBar({ cls: 'h-nav', status, current: S.view === 'home' ? '#' : '#' + S.view, back: S.game,
       onCoach: () => { if (S.game) leavePage(); else go('home'); },
       onBrand: (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); if (S.game) leavePage(); else go('home'); },
-      brandTitle: S.game ? '回到对局' : '回到实时教练' }));
-  }
-
-  // ------------------------------------------------------------ the front page: 开局准备
-
-  // a comp's name without its carry (the tile's portrait shows the carry): 国风 · 霞 · 加里奥 -> 国风·加里奥
-  function shortName(c) {
-    const parts = String(c.name || '').split(/\s*·\s*/).filter(Boolean);
-    const carry = (c.carry || {}).name;
-    const rest = parts.length > 1 && carry ? parts.filter((x) => x !== carry) : parts;
-    return (rest.length ? rest : parts).join('·');
-  }
-
-  function compTile(c, opts) {
-    const o = opts || {};
-    const t = el('button', 'h-tile' + (isPinned(c.ids) ? ' pinned' : '') + (o.cls ? ' ' + o.cls : ''));
-    t.type = 'button';
-    t.title = c.name + (statLine(c) ? '：' + statLine(c) : '') + ' · 点开看阵容卡';
-    const nm = el('span', 'h-tile-name', shortName(c));
-    nm.title = c.name;
-    const txt = add(el('span', 'h-tile-txt'), nm,
-      el('span', 'h-tile-meta', statLine(c) || [c.style ? styleName(c.style) : '', c.difficulty ? '难度 ' + (DIFF[c.difficulty] || c.difficulty) : ''].filter(Boolean).join(' · ')));
-    add(t, o.rank ? el('span', 'h-rank', o.rank) : null, hexFace(c.carry || (c.units || [])[0]), txt,
-      isPinned(c.ids) ? el('span', 'h-pin', '置顶') : null, el('span', 'h-chev', '›'));
-    t.addEventListener('click', () => openCard(compFor(c)));
-    return t;
-  }
-
-  // 上一局: once out (the place, why the game is over for the panel) or after a game (state.last_game), the review page
-  function lastPanel() {
-    const out = S.phase === 'out' ? (T.view.out || {}) : null;
-    const lg = S.st.last_game || null;
-    const place = out ? out.standing : (lg && isNum(lg.placement) ? lg.placement : null);
-    if (!out && !isNum(place)) return null;
-    const p = panel('h-last', '上一局', null, null, null);
-    const a = el('a', 'app-btn solid', '赛后对账 →');
-    a.href = '/review';
-    const head = out ? '已出局' + (isNum(place) ? ' · 第 ' + place + ' 名' : '') : '第 ' + place + ' 名';
-    const note = out ? out.note : (lg && lg.ended_at_text ? lg.ended_at_text + ' 结束' : null);
-    p.body.appendChild(add(el('div', 'h-last-row'), add(el('div', 'h-out-txt'), el('b', '', head), note ? el('span', '', note) : null), a));
-    return p;
-  }
-
-  function ago(t) {
-    const s = Date.now() / 1000 - t;
-    if (s < 60) return '刚刚';
-    if (s < 3600) return Math.round(s / 60) + ' 分钟前';
-    if (s < 48 * 3600) return Math.round(s / 3600) + ' 小时前';
-    return Math.round(s / 86400) + ' 天前';
-  }
-
-  // a source's row: when it was fetched (or its sheet's date), whether a refresh runs or failed; [label, text, tone, title]
-  function dataRow(label, at, sync, day, fix) {
-    const sy = sync || {};
-    const when = isNum(at) ? ago(at) + '取的' : (day ? day + ' 更新的' : null);
-    const old = isNum(at) && Date.now() / 1000 - at > OLD_H * 3600;
-    if (sy.state === 'running') return [label, '正在更新' + (when ? '（现在用的是' + when + '）' : ''), 'warn'];
-    if (sy.state === 'error') return [label, '更新失败' + (sy.error ? '：' + sy.error : '') + (when ? '；现在用的是' + when : ''), 'bad', fix];
-    if (!when) return [label, '没有数据' + (fix ? '：' + fix : ''), 'bad'];
-    return [label, when + (old ? '，偏旧' : ''), old ? 'warn' : 'ok', old && fix ? fix : null];
-  }
-
-  function readyRows() {
-    const st = S.st;
-    const rows = [];
-    rows.push(['面板连接', T.connected ? '已连接' : '断了，重连中', T.connected ? 'ok' : 'bad']);
-    const rec = st.recommend || {};
-    const auto = '面板开着时会自动去取';
-    rows.push(dataRow('MetaTFT 统计', rec.fetched_at, rec.sync, null, auto));
-    const bz = st.blitz || {};  // live's summary; without it the recommend block's copy of the date
-    rows.push(dataRow('Blitz 阵容', isNum(bz.fetched_at) ? bz.fetched_at : (rec.blitz || {}).fetched_at, bz, null, auto));
-    const set = st.set || {};
-    rows.push(dataRow('TFT Academy 榜单', null, st.sheets_sync, set.sheets_updated || null, (S.data && S.data.refetch) || null));
-    if (S.error) rows.push(['阵容和装备数据', S.error, 'bad']);
-    const cap = st.capture || {};
-    if (cap.message) rows.push(['截图', cap.message, cap.message === '正常' ? 'ok' : 'muted']);
-    const rd = T.view.readings;
-    rows.push(['读数', rd && rd.line ? rd.line : '都读得到', rd && rd.line ? 'warn' : 'ok', rd && rd.title]);
-    return rows;
-  }
-
-  // 准备好了没有: what the state says of the data (state.recommend: MetaTFT, state.blitz, state.set / state.sheets_sync:
-  // TFT Academy), the connection, the capture's own message and the readings named between games
-  function readyPanel(rows) {
-    const listRows = rows || readyRows();
-    const bad = listRows.filter((r) => r[2] === 'bad').length;
-    const p = panel('h-ready', '准备好了没有', bad ? bad + ' 项有问题' : null, null, null);
-    const list = el('div', 'h-ready-list');
-    listRows.forEach(([label, text, tone, title]) => {
-      const val = add(el('span', 'h-ready-v'), el('i', 'h-dot'), el('span', '', text));
-      const row = add(el('div', 'h-ready-row t-' + (tone || 'ok')), el('span', 'h-ready-k', label), val);
-      if (title) row.title = title;
-      list.appendChild(row);
-    });
-    p.body.appendChild(list);
-    return p;
-  }
-
-  // 赛前置顶: the pins in order (the first one is the next game's target), 取消置顶 on each; none: how to add one
-  function pinsPanel() {
-    const pins = planPins();
-    const sub = pins.length ? '每局按第一套算，局内也能临时锁定别的' : '不设也没关系，开局后教练会根据发牌与装备自动推荐方向';
-    const p = panel('h-pins', '赛前置顶', pins.length ? pins.length + ' 套' : null, sub, null);
-    if (!pins.length) {
-      p.body.appendChild(add(el('div', 'h-pin-empty'), el('span', 'h-msg', '在阵容表里点头像、点「置顶」，下一局按它算'), tableLink('app-btn solid')));
-      return p;
-    }
-    const idx = compIndex();
-    const t = S.st.target || {};
-    const list = el('div', 'h-pin-list');
-    pins.forEach((id, i) => {
-      const c = idx[id];
-      const row = el('div', 'h-pin-row' + (i === 0 ? ' first' : ''));
-      if (c) row.appendChild(compTile(c, { rank: String(i + 1) }));
-      else {  // a comp the data no longer has (or a MetaTFT-only comp): its name from the target block if it is there
-        const alt = (t.alternatives || []).find((a) => a.key === id);
-        const name = [t.key, t.id, t.blitz_id, t.metatft_id].includes(id) ? t.name : alt ? alt.name : null;
-        const tile = add(el('button', 'h-tile pinned'), el('span', 'h-rank', String(i + 1)), add(el('span', 'h-tile-txt'),
-          el('span', 'h-tile-name', name ? spaced(name) : (S.data ? '这套阵容不在当前数据里' : id)), el('span', 'h-tile-meta', name || !S.data ? '点开看阵容卡' : '可以取消置顶')), el('span', 'h-chev', '›'));
-        tile.type = 'button';
-        tile.addEventListener('click', () => openCard({ cardKey: id, pinIds: [id], pinKey: id, name: name || id }));
-        row.appendChild(tile);
-      }
-      row.appendChild(btn('取消置顶', 'app-btn small', () => togglePins((c ? c.ids : []).concat([id]).filter((x) => pins.includes(x)), id), '从赛前置顶里移除'));
-      list.appendChild(row);
-    });
-    p.body.appendChild(list);
-    p.body.appendChild(add(el('div', 'h-pin-foot'), el('span', 'h-msg small', '加一套：阵容表里点头像，点「置顶」'), tableLink('app-btn small')));
-    return p;
-  }
-
-  // the way to the 阵容表 page (#comps)
-  function tableLink(cls) {
-    const a = el('a', cls + ' h-table-link', '阵容表');
-    a.href = '#comps';
-    a.title = '按评级排的全部阵容：点头像看阵容卡、置顶';
-    return a;
-  }
-
-  // Live coach standby banner: centers the home page on real-time coaching instead of a static data portal
-  function standbyBanner(rows) {
-    const bad = rows.filter((r) => r[2] === 'bad').length;
-    const warn = rows.filter((r) => r[2] === 'warn').length;
-    const out = S.phase === 'out';
-    const tone = bad ? 'bad' : warn ? 'warn' : (out ? 'gold' : 'ok');
-    const title = bad ? '实时教练待检查 · 有 ' + bad + ' 项异常'
-      : warn ? '实时教练已就绪 · 有 ' + warn + ' 项提醒'
-      : out ? '本局已结束 · 教练已待命下一局'
-      : '实时教练已就绪 · 等待进入云顶对局';
-    const desc = bad ? '开局前先处理下方标红项，确保局内读屏和指导正常。'
-      : '进入对局后自动切入实时指导：逐回合给出经济止损、商店拿牌、装备合挪与海克斯三选一建议。';
-    const box = el('div', 'h-standby app-panel t-' + tone);
-    const left = add(el('div', 'h-standby-main'),
-      add(el('div', 'h-standby-head'), el('i', 'h-standby-dot'), el('b', 'h-standby-title', title)),
-      el('div', 'h-standby-desc', desc));
-    const caps = el('div', 'h-standby-caps');
-    ['经济与止损', '商店高亮拿牌', '装备合挪', '海克斯拍板', '同行预警'].forEach((t) => caps.appendChild(el('span', 'h-cap', t)));
-    add(box, left, caps);
-    return box;
-  }
-
-  function drawFront(main) {
-    main.appendChild(pageHead('实时教练待命', '进入云顶对局后自动接管，逐回合给出操作指导；顶部资料库可随时速查'));
-    const rows = readyRows();
-    main.appendChild(standbyBanner(rows));
-    const grid = el('div', 'h-prep');
-    add(grid, add(el('div', 'h-prep-col'), lastPanel(), readyPanel(rows)), add(el('div', 'h-prep-col'), pinsPanel()));
-    main.appendChild(grid);
+      brandTitle: S.game ? '回到对局' : st.live_enabled === false ? '回到数据大厅' : '回到实时教练' }));
   }
 
   // ------------------------------------------------------------ the lists
@@ -631,8 +419,8 @@ const renderHome = (() => {
 
   // ------------------------------------------------------------ 阵容表 (#comps; the layer over a game page): the comps by tier as portraits
 
-  // a comp's carry cost for the cost tabs (6 / 7-cost specials count as 5)
-  function carryCost(c) { const u = c.carry || (c.units || [])[0] || {}; return isNum(u.cost) ? Math.min(Math.max(u.cost, 1), 5) : null; }
+  // Special carries keep their actual shop cost in the reference filters.
+  function carryCost(c) { const u = c.carry || (c.units || [])[0] || {}; return isNum(u.cost) ? u.cost : null; }
 
   function compsMatch(c, f, isStats) {
     if (f.cost && carryCost(c) !== f.cost) return false;
@@ -642,7 +430,7 @@ const renderHome = (() => {
     if (!t) return true;
     const hay = [c.name, isStats ? '' : c.style, (c.units || []).map((u) => u.name).join(' '), (c.traits || []).map((x) => (typeof x === 'string' ? x : x.name)).join(' '),
       (c.variants || []).map((v) => v.name).join(' ')].join(' ').toLowerCase();
-    return hay.includes(t);
+    return hay.includes(t) || matchComp(c, t);
   }
 
   // the table's frame in ``box``: the tool row (the search box, 按统计 / 专家梯度) and the list; game: the layer over a game
@@ -668,7 +456,13 @@ const renderHome = (() => {
   function compsTools(h) {  // the parts of the tool row that change (segment, cost pills, filter chips): rebuilt with the list
     const tools = h.tools;
     while (tools.children.length > 1) tools.removeChild(tools.lastChild);
-    tools.appendChild(seg([['stats', '按统计'], ['sheet', '专家梯度']], S.comps.list, (v) => { S.comps.list = v; S.comps.sel = undefined; drawCompsHost(h); }));
+    const lists = [['stats', '按统计'], ['sheet', '专家梯度']];
+    if (S.st.live_enabled === false && !h.game) {
+      if (S.data?.trends?.length) lists.unshift(['trends', '主流榜 ' + S.data.rank.patch]);
+      lists.push(['library', '全部阵容']);
+    }
+    h.listKey = lists.some(([k]) => k === S.comps.list) ? S.comps.list : lists[0][0];
+    tools.appendChild(seg(lists, h.listKey, (v) => { S.comps.list = v; S.comps.sel = undefined; drawCompsHost(h); }));
     tools.appendChild(costTabs(h));
     [['unit', '棋子'], ['trait', '羁绊']].forEach(([k, label]) => {
       const f = S.comps[k];
@@ -683,7 +477,7 @@ const renderHome = (() => {
     box.setAttribute('aria-label', '按主C费用筛选');
     box.appendChild(btn('全部', 'h-costtab c0' + (S.comps.cost === null ? ' on' : ''),
       () => { S.comps.cost = null; drawCompsHost(h); }, '显示所有费用的阵容'));
-    [1, 2, 3, 4, 5].forEach((n) => box.appendChild(btn(n + ' 费', 'h-costtab c' + n + (S.comps.cost === n ? ' on' : ''),
+    [1, 2, 3, 4, 5, 7].forEach((n) => box.appendChild(btn(n + ' 费', 'h-costtab c' + n + (S.comps.cost === n ? ' on' : ''),
       () => { S.comps.cost = S.comps.cost === n ? null : n; drawCompsHost(h); }, S.comps.cost === n ? '显示所有费用' : '只看主C是 ' + n + ' 费的阵容')));
     return box;
   }
@@ -783,16 +577,18 @@ const renderHome = (() => {
   }
 
   // a comp's card for the detail under the tiers (the same cache as the gallery's)
-  async function rankCard(c) {
-    if (c.card in S.gallery) return;
-    S.gallery[c.card] = null;
+  async function loadCard(c) {
+    const gallery = S.gallery;
+    if (c.card in gallery && !gallery[c.card]?.error) return;
+    gallery[c.card] = null;
     try {
       const r = await fetch('/api/compcard?key=' + encodeURIComponent(c.card));
       const d = await r.json();
-      S.gallery[c.card] = r.ok ? d : { error: d.error || ('HTTP ' + r.status) };
+      gallery[c.card] = r.ok ? d : { error: d.error || ('HTTP ' + r.status) };
     } catch (e) {
-      S.gallery[c.card] = { error: '请求失败：' + e };
+      gallery[c.card] = { error: '请求失败：' + e };
     }
+    if (S.gallery !== gallery) return;  // a refresh replaced this bundle while the request was in flight
     if (S.comps.sel === c.key && S.view === 'comps') drawRankDetail(c);
     const cell = (S.cells || {})[c.card];
     if (cell && cell.isConnected) fillCell(cell, c);
@@ -806,11 +602,11 @@ const renderHome = (() => {
     clear(host);
     if (!c) { host.appendChild(msg('点上面的头像，这里显示那套阵容的阵容卡', 'h-rank-hint')); return; }
     const pinned = isPinned(c.ids);
-    host.appendChild(add(el('div', 'h-modal-bar h-rank-bar'), el('span', 'h-modal-hint', pinned ? '已在赛前置顶里' : '置顶后每局按它算'),
+    host.appendChild(add(el('div', 'h-modal-bar h-rank-bar'), el('span', 'h-modal-hint', pinned ? '已收藏' : '置顶后同步到我的收藏'),
       metaNote(c) ? el('span', 'h-modal-hint h-meta-note', metaNote(c)) : null,
       el('span', 'grow'), btn('收起', 'app-btn ghost', () => pickRank(null), '收起这张卡')));
     const got = S.gallery[c.card];
-    if (got === undefined) rankCard(c);
+    if (got === undefined) loadCard(c);
     if (got && !got.error) {
       const ctx = { state: S.st, view: T.view || {}, size: 'xl', live: false, key: c.card, alt: null, target: null, stats: true, actions: null, inGame: false,
         headActs: pinActs(c.ids, c.key), seeVariant, onUnit: openUnit, onLayout: saveLayout, onLayoutReset: resetLayout };
@@ -834,10 +630,17 @@ const renderHome = (() => {
       return;
     }
     compsTools(h);
-    const isStats = S.comps.list === 'stats';
-    const all = (isStats ? d.comps : d.sheet) || [];
+    const trends = h.listKey === 'trends';
+    const isStats = h.listKey === 'stats';
+    const extra = S.st.live_enabled === false ? (d.variants || []) : [];
+    const across = h.listKey === 'library' || (S.st.live_enabled === false && isStats && S.comps.text.trim().length > 0 && !h.game);
+    const all = trends ? d.trends : across ? catalogRows(d) : isStats ? (d.comps || []).concat(extra) : (d.sheet || []);
+    if (across) add(list, el('div', 'h-count', '跨来源检索 · 含攻略、情境阵容和独立变阵。X 为情境级，截图数据单独标注。'));
     const shown = all.filter((c) => compsMatch(c, S.comps, isStats));
-    list.appendChild(el('div', 'h-count', shown.length + ' / ' + all.length + ' 套' + (isStats ? ' · M = MetaTFT 按均名归档 · 转 = 需转职' : ' · 专家梯度没有均名')));
+    const note = trends ? '云顶大数据 · ' + d.rank.patch + ' · 原站更新 ' + d.rank.updated.slice(0,16).replace('T', ' ') +
+      (d.rank.newer_patch ? ' · 其他来源已到 ' + d.rank.newer_patch : '') :
+      isStats ? 'M = MetaTFT 按均名归档 · 转 = 需转职' : across ? '保留各来源评级' : '专家梯度没有均名';
+    list.appendChild(el('div', 'h-count', shown.length + ' / ' + all.length + ' 套 · ' + note));
     // how to get the expert lists is the server's (d.refetch): the command from source, the tray's 重新取数据 in the app
     if (!all.length) list.appendChild(msg(isStats ? '还没有阵容统计' : '还没有阵容表' + (d.refetch ? '（' + d.refetch + '）' : '')));
     else if (!shown.length) list.appendChild(msg('没有符合筛选的阵容'));
@@ -879,25 +682,10 @@ const renderHome = (() => {
   // ------------------------------------------------------------ the card gallery (一图流)
 
   function buildCards(main) {
-    main.appendChild(viewHead('一图流', '按统计的阵容，每套一张完整站位与出装卡（滚动时按需生成）',
+    main.appendChild(viewHead('一图流', '阵容与独立变阵，每套一张站位与出装卡（滚动时按需生成）',
       typeof subNav === 'function' ? subNav('comps', '#cards') : null));
     S.els.list = el('div', 'h-gallery');
     main.appendChild(S.els.list);
-  }
-
-  // a card arrives: only its own cell is drawn again (the cells above and below keep their place)
-  async function galleryCard(c) {
-    if (c.card in S.gallery) return;
-    S.gallery[c.card] = null;
-    try {
-      const r = await fetch('/api/compcard?key=' + encodeURIComponent(c.card));
-      const d = await r.json();
-      S.gallery[c.card] = r.ok ? d : { error: d.error || ('HTTP ' + r.status) };
-    } catch (e) {
-      S.gallery[c.card] = { error: '请求失败：' + e };
-    }
-    const cell = (S.cells || {})[c.card];
-    if (cell && cell.isConnected) fillCell(cell, c);
   }
 
   function fillCell(cell, c) {
@@ -920,21 +708,21 @@ const renderHome = (() => {
 
   function drawCards(list) {
     const d = S.data;
-    if (!d.comps.length) { list.appendChild(msg('还没有阵容统计')); return; }
+    if (!catalogRows(d).length) { list.appendChild(msg('还没有阵容资料')); return; }
     if (S.observer) S.observer.disconnect();
     const observer = BROWSER && typeof window.IntersectionObserver === 'function'
-      ? new window.IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) { observer.unobserve(e.target); galleryCard(e.target.comp); } }), { rootMargin: '600px 0px' })
+      ? new window.IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) { observer.unobserve(e.target); loadCard(e.target.comp); } }), { rootMargin: '600px 0px' })
       : null;
     S.observer = observer;
     S.cells = {};
-    d.comps.forEach((c) => {
+    catalogRows(d).forEach((c) => {
       const cell = el('div', 'h-gcard');
       cell.comp = c;
       S.cells[c.card] = cell;
       fillCell(cell, c);
       list.appendChild(cell);
       if (!(c.card in S.gallery)) {
-        if (observer) observer.observe(cell); else galleryCard(c);
+        if (observer) observer.observe(cell); else loadCard(c);
       }
     });
   }
@@ -1016,20 +804,20 @@ const renderHome = (() => {
 
   // ------------------------------------------------------------ drawing
 
-  // what the front page shows, beside the pins: the game's end, the data's age (to the minute), the connection, the readings
-  function frontKey() {
-    const st = S.st;
-    const rec = st.recommend || {};
-    return [S.phase, T.view.out || null, st.last_game || null, rec.fetched_at || null, rec.sync || null, st.blitz || null, st.sheets_sync || null,
-      (st.set || {}).sheets_updated || null, (st.capture || {}).message || null, (T.view.readings || {}).line || null, T.connected, S.error,
-      (st.target || {}).name || null, Math.floor(Date.now() / 60000)];
-  }
+  const prep = createPrep({ S, pageHead, statLine, textFilter, compsMatch, openCard, compFor, isPinned, togglePins });
+  const hub = createDataHub({ S, pageHead, textFilter, openCard: c => openCard(compFor(c)), openUnit, isPinned, togglePins });
 
   function drawList() {
     const list = S.els.list;
-    if (!list || (!S.data && S.view !== 'home')) return;
+    if (!list) return;
+    if (S.view === 'home') {
+      if (S.st.live_enabled === false) hub(list);
+      else prep(list);
+      return;
+    }
+    if (!S.data) return;
     const f = S.view === 'comps' ? Object.assign({}, S.comps, { sel: S.comps.sel === null ? 'closed' : null }) : S.view === 'augments' ? S.augs : S.view === 'items' ? S.items : null;
-    const key = JSON.stringify([S.view, S.ver, f, planPins(), T.iconsKey, S.view === 'home' ? frontKey() : null, S.game]);
+    const key = JSON.stringify([S.view, S.ver, f, planPins(), T.iconsKey, S.game]);
     if (S.keys.list === key) return;
     S.keys.list = key;
     clear(list);
@@ -1037,11 +825,10 @@ const renderHome = (() => {
     else if (S.view === 'cards') drawCards(list);
     else if (S.view === 'augments') drawAugs(list);
     else if (S.view === 'items') drawItems(list);
-    else drawFront(list);
   }
 
   function drawMain() {
-    const vkey = S.view + '|' + S.ver + '|' + (S.data ? 1 : 0) + '|' + (S.error || '') + '|' + S.game;
+    const vkey = S.view === 'home' ? (S.st.live_enabled === false ? 'hub' : 'home') : S.view + '|' + S.ver + '|' + (S.data ? 1 : 0) + '|' + (S.error || '') + '|' + S.game;
     if (S.keys.view === vkey) { drawList(); return; }
     S.keys.view = vkey;
     S.keys.list = null;
@@ -1050,7 +837,7 @@ const renderHome = (() => {
     clear(main);
     S.node.className = 'home v-' + S.view;
     if (S.view === 'home') {  // 开局准备 needs no list data (a pin is named by it once it is there)
-      S.els.list = el('div', 'h-front');
+      S.els.list = el('div', vkey === 'hub' ? 'data-hub' : 'h-front');
       main.appendChild(S.els.list);
       drawList();
       return;
@@ -1085,6 +872,12 @@ const renderHome = (() => {
     redrawNow();
   }
   // the 阵容表's 看卡 out of a game (comptable.js): the card over the page, with 置顶 / 取消置顶
+  render.findComp = text => {
+    if (S.st?.live_enabled !== false) return;
+    hub.search(text);
+    leavePage();
+    go('home');
+  };
   render.openCard = (target) => { if (S.node && S.node.isConnected) openCard(target); };
   // the comps table over a game page (comptable.js): drawn into ``box``; a portrait calls onPick(comp)
   render.compsTable = (box, onPick) => {

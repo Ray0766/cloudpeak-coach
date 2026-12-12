@@ -5,16 +5,16 @@
    orange = roll; green = save / good / the next item; red = danger / contested. (style.css stays for the
    review page.) */
 :root {
-  --bg: light-dark(#f3efe6, #12151c);
-  --panel: light-dark(#fdfcf9, #1a1f29);
-  --panel-2: light-dark(#f4f2ed, #222936);
-  --panel-3: light-dark(#ebe8e1, #283041);
-  --line: light-dark(#d8d3c8, #2f3747);
-  --text: light-dark(#1e222e, #e8ebf1);
-  --muted: light-dark(#5e6370, #9aa3b5);
-  --soft: light-dark(#363d4c, #cfd5e0);
-  --accent: light-dark(#8c6c22, #c9b37e);
-  --gold: light-dark(#a87814, #d6a53a);
+  --bg: light-dark(#eff5f7, #091726);
+  --panel: light-dark(#f9fcfd, #102235);
+  --panel-2: light-dark(#eff4f7, #172e43);
+  --panel-3: light-dark(#e0ebf1, #233e55);
+  --line: light-dark(#cad9e0, #31495f);
+  --text: light-dark(#162e42, #e6f0fa);
+  --muted: light-dark(#4b6373, #a9bfd3);
+  --soft: light-dark(#304c5e, #d1deed);
+  --accent: light-dark(#80571c, #ebc78a);
+  --gold: light-dark(#906212, #ebbd68);
   --blue: light-dark(#2f6fc0, #4d8fd6);
   --blue-text: light-dark(#1f5eab, #9cc3ef);
   --green: light-dark(#2f8a5c, #4f9a74);
@@ -338,10 +338,10 @@ table.opp .units { display: flex; gap: 2px; flex-wrap: nowrap; overflow: hidden;
    the board is 8.54 hexes wide (7 hexes, 6 gaps of 0.16 hex, half a hex + gap for the shifted rows), next
    to the side columns (--hex-pad), capped per size (xl 100px, l 92px, m 64px). The strip's 's' card keeps
    its fixed hexes (strip.css). Palette: the stats site's dark card, line, hex fill and gold. */
-.ccard { --cd-bg: light-dark(rgb(253, 252, 249), rgb(22, 27, 39)); --cd-line: light-dark(rgb(222, 217, 207), rgb(42, 46, 58));
-  --cd-panel: light-dark(rgb(244, 241, 235), rgb(31, 34, 44)); --cd-hex: light-dark(rgb(230, 227, 220), rgb(35, 35, 39));
-  --cd-edge: light-dark(rgb(196, 192, 182), rgb(66, 66, 84)); --cd-gold: light-dark(rgb(168, 128, 40), rgb(203, 180, 108));
-  --cd-text: light-dark(rgb(30, 34, 46), rgb(229, 234, 243)); --cd-muted: light-dark(rgb(94, 99, 112), rgb(163, 166, 173)); --hex-max: 92px; --item: 34px; --aug: 44px;
+.ccard { --cd-bg: var(--panel); --cd-line: var(--line);
+  --cd-panel: var(--panel-2); --cd-hex: light-dark(#dce7ed, #192e43);
+  --cd-edge: light-dark(#aec5d0, #39576e); --cd-gold: var(--accent);
+  --cd-text: var(--text); --cd-muted: var(--muted); --hex-max: 92px; --item: 34px; --aug: 44px;
   background: var(--cd-bg); border: 1px solid var(--cd-line); border-radius: 14px; padding: 14px 18px; color: var(--cd-text);
   display: flex; flex-direction: column; gap: 11px; min-height: 0; min-width: 0; height: 100%; overflow: hidden; }
 .ccard > * { flex: none; }
@@ -576,6 +576,10 @@ table.opp .units { display: flex; gap: 2px; flex-wrap: nowrap; overflow: hidden;
 .cc-build-face.face { border-radius: 6px; }
 .cc-build-items { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .cc-build-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.cc-build-row.guide-set { align-items: center; gap: 5px; }
+.cc-build-row.guide-set::before { content: attr(data-source); font-size: 12px; color: var(--app-muted); width: 3em; }
+.cc-build-row.guide-set.r1::before { color: var(--app-gold); }
+.guide-set .ico.cc-item { width: min(var(--item), 32px); height: min(var(--item), 32px); }
 .ico.cc-item { width: var(--item); height: var(--item); border-radius: 6px; border: 1px solid light-dark(rgba(28, 34, 52, 0.12), rgba(255, 255, 255, 0.1)); background: light-dark(rgb(240, 241, 243), #10131a); }
 .ico.cc-item.core { border: 2px solid var(--gold); }
 .cc-item.next { box-shadow: 0 0 0 2px var(--green-text); }
@@ -872,25 +876,6 @@ table.opp .units { display: flex; gap: 2px; flex-wrap: nowrap; overflow: hidden;
 .offer-bottom.with-ladder { grid-template-columns: 520px 480px minmax(0, 1fr) minmax(0, 0.8fr); }  /* 羁绊天梯 picked: a fourth panel */
 .offer-bottom > .panel { min-height: 0; overflow: hidden; }
 
-/* ---------- no game ---------- */
-.mode-nogame .col.left { overflow: hidden; }
-.pins { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.table-panel { flex: 1 1 auto; min-height: 0; display: flex; }
-.table-panel > .sec-body { flex: 1 1 auto; min-height: 0; }
-.table-tools { display: flex; gap: 10px; align-items: center; flex: none; }
-.table-tools input, .table-tools select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 5px 12px; font-size: 15px; }
-.table-tools input { width: 320px; }
-.ctable { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; overflow-y: auto; min-height: 0; flex: 1 1 auto; align-content: start; padding-right: 4px; }
-.crow { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.crow.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-.crow .h { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.crow .tier { font-weight: 900; font-size: 18px; width: 1.3em; text-align: center; flex: none; }
-.crow .tier.t-S { color: light-dark(rgb(159, 117, 14), #f0c45a); } .crow .tier.t-A { color: light-dark(rgb(18, 103, 156), #7cc4f0); } .crow .tier.t-B { color: var(--green-text); } .crow .tier.t-C, .crow .tier.t-q { color: var(--muted); }
-.crow .nm { font-weight: 700; font-size: 16px; }
-.crow .h .acts { margin-left: auto; display: flex; gap: 6px; flex: none; }
-.crow .sub { font-size: 13px; color: var(--muted); }
-.crow .faces { flex-wrap: nowrap; overflow: hidden; }
-
 /* the card area in the full view: under 600px the card's own padding shrinks (the card sizes its board itself) */
 .full .card-area { container: card / inline-size; }
 @container card (max-width: 599.98px) {
@@ -960,7 +945,7 @@ table.opp .units { display: flex; gap: 2px; flex-wrap: nowrap; overflow: hidden;
   .full .sec-head { flex-wrap: wrap; row-gap: 2px; }
   .full .ref { white-space: normal; overflow: visible; }
   /* the one-line lists wrap instead of ending in +N; rows of icons and words wrap */
-  .full .cap-row, .full .alt-faces, .full .crow .faces, .full table.opp .units, .full .acard .pair { flex-wrap: wrap; overflow: visible; }
+  .full .cap-row, .full .alt-faces, .full table.opp .units, .full .acard .pair { flex-wrap: wrap; overflow: visible; }
   .full .armory-row, .full .craft-opt, .full .tf-line { flex-wrap: wrap; white-space: normal; overflow: visible; row-gap: 4px; }
   .full table.opp td { overflow: visible; }
   .full .pick-head { flex-wrap: wrap; row-gap: 4px; }
@@ -976,13 +961,6 @@ table.opp .units { display: flex; gap: 2px; flex-wrap: nowrap; overflow: hidden;
   .full .offer-bottom { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-items: start; }
   .full .offer-bottom > .panel { overflow: visible; }
 
-  /* no game: the comps table is as long as it is (the page scrolls, not the table) */
-  .full.mode-nogame .col.left { overflow: visible; }
-  .full .table-panel { flex: none; display: flex; }
-  .full .ctable { overflow: visible; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); padding-right: 0; }
-  .full .table-tools { flex-wrap: wrap; }
-  .full .table-tools input { width: min(320px, 100%); min-width: 0; }
-  .full .pins { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
 }
 
 /* the opponents: a row per player, its board on a line of its own, when the table is narrow */

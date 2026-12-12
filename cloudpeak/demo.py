@@ -125,9 +125,9 @@ def _scrub(value: Any) -> None:
 
 def final_games(games_dir: Path = GAMES_DIR) -> list[dict[str, Any]]:
     """The index records with their final end-of-game file on disk and the local player known, newest first."""
-    from .games import GameRecorder
+    from .games import recorded_games
 
-    rows = [g for g in GameRecorder(out_dir=Path(games_dir)).games()
+    rows = [g for g in recorded_games(games_dir)
             if g.get("source") == "eog" and g.get("riot_id") and (Path(games_dir) / f"{g.get('game_id')}.json").exists()]
     return sorted(rows, key=lambda g: g.get("ended_at") or 0, reverse=True)
 
@@ -150,9 +150,8 @@ def demo_match(setdata: Any, alias: dict[str, str] | None, games_dir: Path = GAM
     else:
         return None
     snap["write"] = 1
+    # Older recordings may lack a ledger. The demo only reads the coach's own archive.
     ledger = load_ledger(record["game_id"], games_dir, alias)
-    if ledger is None or "items_seen" not in ledger:  # saved before the ledger kept the encounter / item sample
-        ledger = log_ledger(record["game_id"], alias) or ledger
     m = MatchState(game_id=record["game_id"], in_game=True, log_available=ledger is not None, phase="PlanningDeparture",
                    snapshot=snap, ledger={k: v for k, v in (ledger or {}).items() if k != "events"} or None,
                    writes=[{"write": 1, "length_s": snap.get("length_s"), "stage": None, "mtime": snap.get("mtime"), "late": True}])
@@ -188,11 +187,13 @@ def sample_game(setdata: Any, bundle: dict[str, Any] | None, blitz: dict[str, An
     """A made-up game for a home without a recorded one (a new install): ``(state["match"], HUD reading)`` of a
     planning round, or None without comp data. Nothing in it was played: the eight boards are the first comps of
     the local comp data (as ``comps.candidates`` lists them), the local player's is the ``SAMPLE_LEVEL`` cheapest
-    units of the first one, and the shop holds two more of that comp, one the player has and two of the next comp."""
+    units of the first one. The shop prefers two more of that comp, one the player has and two of the next comp;
+    short or overlapping comps leave room for upgrades from the player's board."""
     from .comps import Lookup, candidates
     from .econ import XP_TO_NEXT
     from .match import MatchState
     from .perceive import SHOP_SLOTS, HudState
+    from .pool import SHOP_ODDS
 
     lk = Lookup(setdata)
     comps = [c for c in candidates(bundle, blitz, lk) if len(c.get("units") or []) >= SAMPLE_LEVEL][:len(SAMPLE_HP)]
@@ -217,27 +218,18 @@ def sample_game(setdata: Any, bundle: dict[str, Any] | None, blitz: dict[str, An
     match = MatchState(game_id=DEMO_GAME_ID, in_game=True, log_available=True, phase="Planning", snapshot=snap, ledger=ledger,
                        writes=[{"write": 1, "length_s": None, "stage": SAMPLE_STAGE, "mtime": None, "late": False}]).content()
     have = [u["id"] for u in mine]
-    more = sorted((u["id"] for u in comps[0]["units"] if u["id"] not in have), key=lk.cost)[:2]
-    other = [u["id"] for u in players[1]["units"] if u["id"] not in have + more][:2]
-    shop = (more[:1] + other[:1] + have[:1] + more[1:] + other[1:] + [None] * SHOP_SLOTS)[:SHOP_SLOTS]
+    # Level 6 has no five-cost rolls. A locked unit is only known to be unlocked if it is already on our board.
+    tiers = {i for i, pct in enumerate(SHOP_ODDS[SAMPLE_LEVEL], 1) if pct}
+    available = [c.id for c in setdata.shop_champions() if c.shop_tier in tiers and (not c.unlockable or c.id in have)]
+    eligible = set(available)
+    upgrades = [uid for uid in have if uid in eligible]
+    more = sorted((u["id"] for u in comps[0]["units"] if u["id"] in eligible and u["id"] not in have), key=lk.cost)[:2]
+    other = [u["id"] for u in players[1]["units"] if u["id"] in eligible and u["id"] not in have + more][:2]
+    preferred = more[:1] + other[:1] + upgrades[:1] + more[1:] + other[1:] + upgrades[1:]
+    choices = list(dict.fromkeys(preferred + available))
+    shop = [choices[i % len(choices)] for i in range(SHOP_SLOTS)] if choices else [None] * SHOP_SLOTS
     hud = HudState(stage=SAMPLE_STAGE, gold=SAMPLE_GOLD, level=SAMPLE_LEVEL, xp=[SAMPLE_XP, XP_TO_NEXT[SAMPLE_LEVEL]], hp=ALIVE_HP, shop=shop)
     return match, hud
-
-
-def log_ledger(game_id: Any, alias: dict[str, str] | None) -> dict[str, Any] | None:
-    """The game's ledger straight from the client logs that still cover it (read only), else None."""
-    from .clientlog import log_files, read_games
-    from .games import merge_game_logs
-
-    found = []
-    for path in log_files():
-        try:
-            games, _ = read_games(path)
-        except OSError:
-            continue
-        found += [g for g in games if str(g.game_id) == str(game_id)]
-    merged = merge_game_logs(found)
-    return merged[0].ledger(alias, events=False) if merged else None
 
 
 def _timeline_files(timeline_dir: Path) -> list[Path]:

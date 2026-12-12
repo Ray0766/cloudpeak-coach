@@ -319,6 +319,132 @@ def test_live_advice_is_published_and_can_be_switched_off(tmp_path, monkeypatch)
             assert state["advice"] is None
 
 
+def test_a_failed_read_is_stale_until_the_whole_read_recovers(tmp_path, monkeypatch):
+    from cloudpeak.perceive import HudState
+
+    mon, hub = make_monitor(tmp_path, monkeypatch)
+    write_log(tmp_path / "TFT.log", game_lines(10, 601)[:2])
+    mon.vision_cfg["enabled"] = False
+    monkeypatch.setattr(mon.hud_reader, "gold_visible", lambda image: True)
+    monkeypatch.setattr(mon.hud_reader, "read", lambda image: HudState(stage="3-2", gold=30, level=5))
+    mon._step(FakeGrabber())
+    assert hub.snapshot()[1]["advice"]["gold"] == 30  # the game and the first HUD were seen on the same tick
+
+    def fail(*args):
+        raise RuntimeError("unavailable")
+
+    # A failed grab and then two successful grabs with a broken HUD reader. The heartbeat
+    # keeps advancing, but neither the panel nor the strip should present fresh advice.
+    with monkeypatch.context() as patch:
+        patch.setattr(FakeGrabber, "grab", fail)
+        mon._step(FakeGrabber())
+    assert hub.snapshot()[1]["capture"]["read_error"] is True
+    monkeypatch.setattr(mon.hud_reader, "read", fail)
+    for _ in range(2):
+        mon._step(FakeGrabber())
+        cap = hub.snapshot()[1]["capture"]
+        assert cap["read_error"] and cap["window"] and cap["visible"] and cap["tick_at"]
+    monkeypatch.setattr(mon.hud_reader, "read", lambda image: HudState(stage="3-3", gold=39, level=6))
+    mon._step(FakeGrabber())
+    state = hub.snapshot()[1]
+    assert not state["capture"]["read_error"] and state["capture"]["message"] == live_mod.MSG_OK
+    assert state["advice"]["gold"] == 39
+    rows = [json.loads(l) for l in mon.timeline.path.read_text(encoding="utf-8").splitlines()]
+    assert sum(r["type"] == "status" and r["message"] == live_mod.MSG_OK for r in rows) == 2  # no false recoveries
+
+
+def test_a_slow_web_publish_cannot_replace_a_newer_capture_error(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    mon, hub = make_monitor(tmp_path, monkeypatch)
+    prepared, newer = Event(), Event()
+
+    def delay_once():
+        if not prepared.is_set():
+            prepared.set()
+            newer.wait(0.2)  # let the live loop publish first if it can overtake the web thread
+
+    monkeypatch.setattr(mon, "_maybe_log_perf", delay_once)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        web = workers.submit(mon.republish)
+        assert prepared.wait(5)
+        mon._set_status(read_error=True)
+        live = workers.submit(mon.republish)
+        live.add_done_callback(lambda _: newer.set())
+        web.result(timeout=5)
+        live.result(timeout=5)
+    assert hub.snapshot()[1]["capture"]["read_error"] is True
+
+
+def test_the_next_game_never_sees_a_previous_hud_call_offer_or_decision(tmp_path, monkeypatch):
+    from cloudpeak.perceive import HudState
+
+    log = tmp_path / "TFT.log"
+    write_log(log, game_lines(10, 601)[:2])
+    mon, hub = make_monitor(tmp_path, monkeypatch)
+    mon.poll_games()
+    mon.vision_cfg["enabled"] = False
+    read = HudState(stage="6-1", hp=5, gold=68, level=8)
+    monkeypatch.setattr(mon.hud_reader, "gold_visible", lambda image: True)
+    monkeypatch.setattr(mon.hud_reader, "read", lambda image: read)
+    for _ in range(2):
+        mon._step(FakeGrabber())
+    assert hub.snapshot()[1]["view"]["call"]["danger"] and mon._decision_stage == "6-1"
+    monkeypatch.setattr(mon.hud_reader, "gold_visible", lambda image: False)
+    mon._tick(FakeGrabber())
+    assert mon.tracker.active is not None
+    mon._feed(None, 110.0, None)
+    assert mon.tracker.last_closed is not None
+
+    write_log(log, game_lines(10, 601)[2:], mode="a")
+    mon.poll_games()
+    mon.republish()
+    assert hub.snapshot()[1]["match"] is None and hub.snapshot()[1]["advice"] is None
+    write_log(log, game_lines(100, 602)[:2], mode="a")
+    mon.poll_games()
+    mon.republish()
+    state = hub.snapshot()[1]
+    assert state["match"]["game_id"] == 602
+    assert state["offer"] is state["last_offer"] is state["advice"] is state["view"]["call"] is None
+    assert mon._with_known_hp(HudState(stage="2-1")).hp is None  # even if no opening round was visible
+    assert mon._decision_stage is None
+    # Even the same first stage (a late reconnect) needs its own round decision.
+    monkeypatch.setattr(mon.hud_reader, "gold_visible", lambda image: True)
+    for _ in range(2):
+        mon._step(FakeGrabber())
+    rows = [json.loads(l) for l in mon.timeline.path.read_text(encoding="utf-8").splitlines()]
+    assert [r["stage"] for r in rows if r["type"] == "decision"] == ["6-1", "6-1"]
+
+
+def test_a_new_game_without_the_old_end_marker_owns_its_first_frame(tmp_path, monkeypatch):
+    from cloudpeak.perceive import HudState
+
+    log = tmp_path / "TFT.log"
+    mon, hub = make_monitor(tmp_path, monkeypatch)
+    mon.vision_cfg["enabled"] = False
+    writes = []
+    monkeypatch.setattr(mon.games, "poll", lambda log, stage: writes.append((log.current.game_id, stage)))
+    monkeypatch.setattr(mon.hud_reader, "gold_visible", lambda image: True)
+    write_log(log, game_lines(10, 601)[:2])
+    monkeypatch.setattr(mon.hud_reader, "read", lambda image: HudState(stage="6-1", hp=5, gold=68, level=8))
+    mon._step(FakeGrabber())
+    assert mon.gold.game == 601 and mon.gold.records[-1]["gold"] == 68
+
+    # TFT.log jumps straight to the next game's credentials. Even without a 1-x HUD, no
+    # old HP should fill this read, and a file written now takes 2-1, not the previous 6-1.
+    write_log(log, game_lines(100, 602)[:2], mode="a")
+    monkeypatch.setattr(mon.hud_reader, "read", lambda image: HudState(stage="2-1", gold=12, level=4))
+    mon._step(FakeGrabber())
+    state = hub.snapshot()[1]
+    assert mon.gold.game == 602 and [r["gold"] for r in mon.gold.records] == [12]
+    assert state["match"]["game_id"] == 602 and state["advice"]["stage"] == "2-1"
+    assert state["advice"]["hp"] is None and writes[-1] == (602, "2-1")
+    monkeypatch.setattr(mon.hud_reader, "read", lambda image: HudState(stage="2-2", gold=19, level=4))
+    mon._step(FakeGrabber())
+    assert writes[-1] == (602, "2-2") and len(writes) == 3
+
+
 def test_failed_sync_keeps_the_last_bundle_and_says_so(tmp_path, monkeypatch):
     import cloudpeak.extstats as ext
 

@@ -59,6 +59,7 @@ function navInGame() {
 // where the game stands, as every bar says it (the home page's, the content pages'): [text, class]; null before a state
 function navWhere() {
   if (typeof T === 'undefined' || typeof phaseOf !== 'function' || !T.state) return null;
+  if (T.state.live_enabled === false) return null;
   const view = T.view || {};
   if (navInGame()) {
     const stage = (view.tempo || {}).stage || ((T.state.advice || {}).stage) || '';
@@ -71,7 +72,7 @@ function navWhere() {
 // the page the address names: a list of the home page (#comps, #cards, #augments, #items) or a content page (#/...)
 function navHash() {
   const h = typeof window !== 'undefined' && window.location ? String(window.location.hash || '') : '';
-  return /^#\/?(comps|cards|augments|items|units)$/.test(h) ? h : '';
+  return /^#\/?(comps|cards|augments|items|units|planner|recipes|traits|odds|collab)$/.test(h) ? h : '';
 }
 
 // back to the game view (or the home page out of a game): the address loses its page; the pages follow the hashchange
@@ -220,6 +221,7 @@ function appBar(opts) {
   const right = navEl('span', 'app-right');  // as wide as the left: the nav stays in the middle; the theme switch at its end
   right.appendChild(themeSwitch());
   bar.appendChild(right);
+  if (typeof T !== 'undefined') syncMode(T.state, bar);
   bar.status = status;
   return bar;
 }
@@ -258,6 +260,7 @@ function fillPnav() {
 function syncPnav() {
   const nav = typeof document !== 'undefined' && document.getElementById ? document.getElementById('pnav') : null;
   if (!nav || !nav.querySelector) return;
+  if (typeof T !== 'undefined') syncMode(T.state, nav);
   const inG = navInGame();
   const back = nav.querySelector('.nav-back');
   if (back) back.hidden = !inG;
@@ -274,6 +277,97 @@ function syncPnav() {
   }
   const old = nav.querySelector('.pn-old');
   if (old) old.hidden = !(typeof oldProgram === 'function' && oldProgram());
+}
+
+// State belongs to the desktop process. No browser setting, URL, or reconnect can opt in.
+let modeBusy = false;
+function syncMode(state, root = document) {
+  if (typeof state?.live_enabled !== 'boolean' || !root.querySelectorAll) return;
+  const on = state.live_enabled;
+  for (const coach of root.querySelectorAll('.nav-coach')) {
+    const label = on ? '实时教练' : '数据大厅';
+    if (coach.textContent !== label) coach.textContent = label;
+  }
+  for (const slot of root.querySelectorAll('.app-right')) {
+    let button = slot.querySelector('.mode-toggle');
+    if (!button) {
+      button = navEl('button', 'mode-toggle');
+      button.type = 'button';
+      button.setAttribute('role', 'switch');
+      button.setAttribute('aria-label', '云巅辅助');
+      button.addEventListener('click', () => {
+        if (button.getAttribute('aria-checked') === 'true') changeMode(false);
+        else showModeChoice(button);
+      });
+      slot.insertBefore(button, slot.firstChild);
+    }
+    button.setAttribute('aria-checked', String(on));
+    button.dataset.blocked = String(!on && state.live_available === false);
+    button.disabled = modeBusy;
+    button.title = on ? '停止实时采集和游戏条，回到数据大厅' : '当前仅查数据，点击查看辅助说明';
+    const text = modeBusy ? '正在切换…' : on ? '关闭辅助' : '云巅辅助';
+    if (button.textContent !== text) button.textContent = text;
+  }
+}
+
+function showModeChoice(button, error) {
+  if (modeBusy || document.querySelector('.mode-dialog')) return;
+  const dialog = navEl('dialog', 'mode-dialog');
+  const blocked = button?.dataset.blocked === 'true';
+  const heading = navEl('h2', '', error ? '切换未确认' : blocked ? '云巅辅助已禁用' : '本次运行开启云巅辅助？');
+  heading.id = 'mode-question';
+  dialog.setAttribute('aria-labelledby', heading.id);
+  dialog.appendChild(heading);
+  if (error || blocked) {
+    dialog.appendChild(navEl('p', '', error || '当前配置或连接不允许开启。请在本机检查 advisor.show_live 设置。'));
+  } else {
+    dialog.appendChild(navEl('p', '', '开启后，程序会查找游戏窗口、截图识别、读取本地对局日志并显示实时建议。对局记录会保存在本机。'));
+    dialog.appendChild(navEl('p', 'mode-risk', 'Riot 限制根据当前对局动态给出建议的工具，开启存在账号风险。可随时关闭，退出程序后自动恢复数据模式。'));
+  }
+  const actions = navEl('div', 'mode-actions');
+  const cancel = navEl('button', 'app-btn', error || blocked ? '知道了' : '保持数据模式');
+  cancel.autofocus = true;
+  cancel.addEventListener('click', () => dialog.close());
+  actions.appendChild(cancel);
+  if (!blocked && !error) {
+    const consent = navEl('button', 'app-btn solid mode-accept', '了解风险，本次开启');
+    consent.addEventListener('click', () => {
+      dialog.close();
+      changeMode(true);
+    });
+    actions.appendChild(consent);
+  }
+  dialog.appendChild(actions);
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+async function changeMode(enabled) {
+  if (modeBusy) return;
+  modeBusy = true;
+  const pending = Array.from(document.querySelectorAll('.mode-toggle'));
+  pending.forEach(b => { b.disabled = true; b.textContent = '正在切换…'; });
+  let failure;
+  try {
+    const res = await fetch('/api/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) });
+    const result = await res.json();
+    if (!res.ok || result.live_enabled !== enabled) failure = result.error || '程序未确认模式，重新连接后请核对开关。';
+  } catch (_) { failure = '连接中断，请核对开关。需要立即停止辅助时，请从托盘退出程序。'; }
+  let state;
+  try { state = (await (await fetch('/api/state')).json()).state; } catch (_) { /* the stream also carries it */ }
+  modeBusy = false;
+  if (typeof state?.live_enabled === 'boolean') {
+    if (typeof onState === 'function') onState(state);
+    syncMode(state);
+  } else {
+    document.querySelectorAll('.mode-toggle').forEach(b => {
+      b.disabled = false;
+      b.textContent = '状态待确认';
+    });
+    failure ||= '未收到最新状态，请从托盘退出程序以确保辅助已停止。';
+  }
+  if (failure) showModeChoice(null, failure);
 }
 
 if (typeof document !== 'undefined') {

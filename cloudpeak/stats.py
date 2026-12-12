@@ -39,6 +39,11 @@ SALT_PATH = DATA_DIR / ".stats_salt"
 _salt_cache: str | None = None
 
 
+def open_readonly(db_path: Path) -> sqlite3.Connection:
+    """Open an existing database without creating it. Quote URI delimiters in the player's path."""
+    return sqlite3.connect(Path(db_path).absolute().as_uri() + "?mode=ro", uri=True)
+
+
 def _salt() -> str:
     """A random per-install salt kept out of version control, so stored hashes cannot be tested against known PUUIDs."""
     global _salt_cache

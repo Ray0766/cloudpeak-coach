@@ -692,7 +692,7 @@ def test_the_tray_menu_offers_the_full_view_the_update_a_new_fetch_the_self_test
     assert labels[0] == (tray.OPEN, "打开全屏版", True) and labels[-1] == (tray.QUIT, "退出", True)
     assert [i.cmd for i in tray.menu_items()] == [tray.OPEN, 0, tray.REFETCH, tray.EXPORT, tray.IMPORT, tray.SELFTEST, 0, tray.QUIT]
     assert (tray.EXPORT, "导出数据包（发给取不到数据的朋友）", True) in labels and (tray.IMPORT, "导入数据包（朋友发来的）", True) in labels
-    assert (tray.SELFTEST, "自检（开着对局时也查按窗口截图）", True) in labels
+    assert (tray.SELFTEST, "自检（仅检查数据与环境）", True) in labels
     assert tray.menu_items()[0].default and tray.UPDATE not in [i.cmd for i in tray.menu_items()]
     with_update = tray.menu_items("9.0.0")
     assert with_update[1].cmd == tray.UPDATE and with_update[1].label == "有新版本 9.0.0（下载安装包）"
@@ -803,32 +803,21 @@ def test_the_icon_is_drawn_by_code_in_every_size_windows_asks_for():
     assert img.shape == (32, 32, 4) and img[0, 0, 3] == 0 and img[16, 16, 3] == 255  # rounded corners, an opaque middle
 
 
-def _logo_svg():
-    """The committed web/logo.svg parsed: (root, {"square" | "summit" | "strokes": its colour as (r, g, b)})."""
-    import xml.etree.ElementTree as ET
-
-    root = ET.fromstring((REPO / appicon.MARK_SVG).read_text(encoding="utf-8"))
-    ns = {"s": "http://www.w3.org/2000/svg"}
-    rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))  # noqa: E731
-    return root, {"square": rgb(root.find("s:rect", ns).get("fill")), "summit": rgb(root.find("s:polygon", ns).get("fill")),
-                  "strokes": rgb(root.find("s:g", ns).get("stroke"))}
-
-
-@pytest.mark.parametrize("size", [16, 32, 256])
-def test_the_mark_is_drawn_in_the_svgs_three_colours_the_summit_over_the_strokes(size):
+@pytest.mark.parametrize("size", appicon.SIZES)
+def test_ico_silhouette_and_contrast_at_every_windows_size(size):
     import numpy as np
 
-    colours = _logo_svg()[1]
-    img = appicon.draw(size)
-    opaque = img[img[..., 3] == 255][:, :3]
-    whole = {k: (img[..., :3] == c).all(axis=-1) & (img[..., 3] == 255) for k, c in colours.items()}
-    counts = {k: int(m.sum()) for k, m in whole.items()}
-    assert len(opaque) > 0.85 * size * size  # not blank: the square, transparent only round its corners
-    # whole pixels of each colour (at 16 px: 8 of the summit's, 44 of the strokes'), the rest their edges' blends
-    assert counts["square"] > counts["strokes"] > counts["summit"] >= 8 * (size // 16) ** 2
-    assert sum(counts.values()) >= 0.75 * len(opaque)
-    rows = {k: np.nonzero(m.any(axis=1))[0] for k, m in whole.items()}
-    assert rows["summit"].max() < rows["strokes"].min()  # the summit is the top stroke of 云
+    rgba = appicon.draw(size)
+    assert rgba.shape == (size, size, 4) and rgba.dtype == np.uint8
+    r, g, b, a = rgba.astype(float).transpose(2, 0, 1)
+    assert a[0, 0] == a[-1, -1] == 0
+    assert 0.88 < (a == 255).mean() < .98
+    # Sample whole regions rather than a fixed pixel. The small ICOs have a simplified outline.
+    gold = (r > 190) & (g > 110) & (r > b + 30) & (a == 255)
+    white = (b > 200) & (g > 190) & (a == 255)
+    assert gold[size // 4:size * 3 // 5, size // 5:-size // 5].mean() > .15
+    assert white[size * 3 // 5:, :].mean() > .11
+    assert (b > r).mean() > .60
 
 
 def test_the_committed_svg_files_are_what_appicon_writes_from_its_numbers():
@@ -839,27 +828,27 @@ def test_the_committed_svg_files_are_what_appicon_writes_from_its_numbers():
         assert "\n".join(appicon.svg_body("    " if "wordmark" in rel else "  ")) in text  # the wordmarks carry the same mark
 
 
-def test_the_svg_marks_shapes_are_appicons_grid_scaled_to_its_view_box():
-    root, colours = _logo_svg()
+def test_svg_uses_the_same_bezier_outlines_and_gradient_stops_as_the_native_icon():
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring((REPO / appicon.MARK_SVG).read_text(encoding="utf-8"))
     ns = {"s": "http://www.w3.org/2000/svg"}
-    k = 256 / appicon.GRID
-
-    def pts(text):  # "x,y x,y ..." in viewBox units -> [x, y, x, y, ...] in grid units
-        return [float(v) / k for p in text.split() for v in p.split(",")]
-
-    def flat(shape):
-        return pytest.approx([v for point in shape for v in point])
-
-    rect = root.find("s:rect", ns)
-    assert root.get("viewBox") == "0 0 256 256" and (rect.get("width"), rect.get("height")) == ("256", "256")
-    assert float(rect.get("rx")) / k == pytest.approx(appicon.RADIUS)
-    assert pts(root.find("s:polygon", ns).get("points")) == flat(appicon.SUMMIT)
-    group = root.find("s:g", ns)
-    assert float(group.get("stroke-width")) / k == pytest.approx(appicon.STROKE)
-    assert (group.get("stroke-linecap"), group.get("stroke-linejoin"), group.get("fill")) == ("round", "round", "none")
-    lines = [pts(p.get("points")) for p in group.findall("s:polyline", ns)]
-    assert len(lines) == len(appicon.STROKES) and all(got == flat(want) for got, want in zip(lines, appicon.STROKES))
-    assert colours == {"square": appicon.BACKGROUND, "summit": appicon.GOLD, "strokes": appicon.SNOW}
+    assert root.get("viewBox") == "0 0 256 256"
+    assert [int(r.get("rx")) for r in root.findall("s:rect", ns)] == [appicon.RADIUS, appicon.RADIUS - 4]
+    paths = root.findall("s:path", ns)
+    assert len(paths) == len(appicon.LAYERS)
+    for node, (colour, shape) in zip(paths, appicon.LAYERS):
+        assert node.get("fill") == "url(#" + colour + ")"
+        values = [int(v) for v in re.findall(r"\d+", node.get("d"))]
+        assert values == [v for segment in shape for v in segment]
+        assert node.get("d").count("C") == sum(len(segment) == 6 for segment in shape)
+        assert node.get("d").endswith(" Z")
+    gradients = root.findall("s:defs/s:linearGradient", ns)
+    assert len(gradients) == len(appicon.PAINTS)
+    for gradient in gradients:
+        y1, y2, first, last = appicon.PAINTS[gradient.get("id")]
+        assert [s.get("stop-color") for s in gradient.findall("s:stop", ns)] == [first, last]
+        assert [int(gradient.get(k)) for k in ("y1", "y2")] == [y1, y2]
 
 
 # ------------------------------------------------------------------ the self-test

@@ -1,30 +1,12 @@
-"""The app's mark, drawn by code: the tray icon (cloudpeak.tray), and the .ico the build gives the program and
-the installer (tools/build_app.py). No image file is kept in the repository (tools/publish_check.py lets none go
-out), so the picture is these few shapes - a decorative choice of the project, changed here alone:
+"""Cloudpeak's vector mark, shared by the panel, wordmarks, tray and Windows ICO.
 
-云之巅, the character 云 in a rounded square of the panel's background colour (#12151c, panel.css's --bg; the corner
-0.22 of the side). Its first stroke, the short 横, is a gold summit with a left shoulder (``SUMMIT``); the other three,
-the long 横 and the 撇折 and 点 of 厶, are cream strokes with round ends and joins (``STROKES``, ``STROKE`` wide).
-Simple geometry of the project's own: no mark, emblem or art of the game's.
-
-The shapes are on a grid of 16 units to the side (x right, y down). At 16, 32, 48, 64 and 256 px it is drawn as it
-is; at the other sizes (``_snapped``) the strokes are a whole number of pixels wide (at least 2), the two long
-strokes' edges and the summit's flat base move onto pixel boundaries and the summit keeps at least 1 px of the
-square between it and the 横 - at 20 px (the tray at 125 %) a 2.5 px stroke would be a blur.
-
-Standard library and numpy only. ``draw(size)`` is one size as RGBA; ``ico_bytes()`` a whole .ico file (each size a
-32-bit image; 256 px as PNG, as Windows expects); ``icon_image(size)`` one size of it as .ico image data (what
-CreateIconFromResourceEx takes).
-
-The same shapes as SVG text, written from these numbers (``svg_files``; tests/test_desktop.py holds the committed
-files to them): web/logo.svg, the pages' favicon and the mark in their headers, and the README's wordmark,
-docs/wordmark-light.svg and docs/wordmark-dark.svg (the mark, 云巅教练 and CLOUDPEAK COACH in the reader's own
-system font: no font file). After a change here: ``python -m cloudpeak.appicon`` writes them again.
+Coordinates use the SVG viewBox. Each outline starts with a move, then straight
+segments or cubic Beziers. The tiny Windows sizes get a heavier highlight and a
+simplified silhouette, keeping the cloud separate from the ridge.
 """
 
 from __future__ import annotations
 
-import math
 import struct
 import sys
 import zlib
@@ -32,93 +14,105 @@ from pathlib import Path
 
 import numpy as np
 
-BACKGROUND = (0x12, 0x15, 0x1C)  # the panel's --bg #12151c
-GOLD = (0xE8, 0xB1, 0x4A)  # the summit
-SNOW = (0xF4, 0xF1, 0xE8)  # the other strokes of 云
 SIZES = (16, 20, 24, 32, 40, 48, 64, 256)
-_SUPER = 4  # samples per pixel and axis (anti-aliasing)
+SVG_SIDE = 256
+RADIUS = 58
+_SUPER = 4
+# Paint name -> (first row, last row, start and end colours in sRGB).
+PAINTS = {
+    "edge": (0, 256, "#ffdf98", "#9e662b"),
+    "night": (0, 256, "#174063", "#061122"),
+    "light": (55, 172, "#fff3ba", "#f5ac3d"),
+    "shade": (68, 151, "#ffce6b", "#bf6016"),
+    "snow": (113, 214, "#ffffff", "#bce6ff"),
+    "mist": (162, 232, "#87daf7", "#398acf"),
+    "star": (15, 65, "#fffbd4", "#ffd26b"),
+}
 
-# the shapes on a 16-unit grid (x right, y down)
-GRID = 16
-RADIUS = 3.52  # the square's corner (0.22 of the side)
-SUMMIT = ((3.75, 5.0), (6.0, 3.1), (6.75, 3.6), (9.0, 1.25), (12.25, 5.0))  # the 1st stroke: a peak with a left shoulder
-STROKE = 2.0  # the width of the other three
-HENG = ((3.0, 7.0), (13.0, 7.0))  # the 2nd, the long 横: the sea of cloud under the summit
-PIE_ZHE = ((7.25, 9.75), (3.75, 13.0), (12.75, 13.0))  # the 3rd, the 撇折 of 厶
-DIAN = ((10.5, 9.75), (12.25, 11.1))  # the 4th, its 点
-STROKES = (HENG, PIE_ZHE, DIAN)
-_BASE_Y, _HENG_Y, _FOOT_Y = 5.0, 7.0, 13.0  # the rows _snapped moves: the summit's base, the 横, the 撇折's foot
-
-Point = tuple[float, float]
-
-
-def _snapped(size: int) -> tuple[tuple[Point, ...], float, tuple[tuple[Point, ...], ...]]:
-    """(summit, stroke width, strokes) for ``size`` px, in grid units: the strokes ``w`` = max(2, round(2u)) px wide
-    (u = size / 16 px a unit), the 横's and the foot's centres where both their edges are whole pixels, the summit's
-    base on a pixel row at least 1 px above the 横. Unchanged where the grid already falls on pixels."""
-    u = size / GRID
-    w = max(2, math.floor(STROKE * u + 0.5))
-
-    def centre(y: float) -> float:
-        c = y * u
-        return (math.floor(c) + 0.5) if w % 2 else math.floor(c + 0.5)
-
-    heng, foot = centre(_HENG_Y), centre(_FOOT_Y)
-    base = min(math.floor(_BASE_Y * u + 0.5), heng - w / 2 - 1)
-    summit = tuple((x, base / u if y == _BASE_Y else y) for x, y in SUMMIT)
-    heng_pts = tuple((x, heng / u) for x, _ in HENG)
-    pie_zhe = tuple((x, foot / u if y == _FOOT_Y else y) for x, y in PIE_ZHE)
-    return summit, w / u, (heng_pts, pie_zhe, DIAN)
-
-
-def _inside(poly: tuple[Point, ...], x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """Even-odd point-in-polygon test of every sample."""
-    out = np.zeros(x.shape, dtype=bool)
-    n = len(poly)
-    for i in range(n):
-        (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % n]
-        crosses = (y1 > y) != (y2 > y)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            at = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
-        out ^= crosses & (x < at)
-    return out
+# Mountains and a single cloud curling back across them.
+PathSpec = tuple[tuple[int, ...], ...]
+STAR = ((128, 15), (132, 29, 135, 32, 150, 36), (135, 40, 132, 43, 128, 57),
+        (124, 43, 121, 40, 106, 36), (121, 32, 124, 29, 128, 15))
+LEFT = ((31, 136), (76, 78), (93, 100), (80, 116), (75, 104), (64, 123),
+        (50, 122, 41, 127, 31, 136))
+PEAK = ((75, 136), (128, 65), (180, 132), (166, 137, 156, 145, 149, 148),
+        (127, 113), (105, 147), (111, 131), (87, 161), (87, 150, 83, 142, 75, 136))
+FACET = ((128, 65), (180, 132), (166, 137, 156, 145, 149, 148), (127, 113), (114, 120))
+RIGHT = ((163, 99), (181, 77), (225, 134), (213, 129, 203, 127, 193, 128),
+         (181, 104), (176, 115))
+CLOUD = ((23, 178), (19, 154, 39, 132, 61, 136), (78, 138, 84, 155, 75, 166),
+         (69, 173, 58, 170, 57, 163), (62, 166, 68, 160, 64, 155),
+         (57, 147, 42, 155, 43, 168), (45, 185, 76, 187, 107, 177),
+         (152, 162, 187, 123, 235, 148), (193, 145, 177, 172, 132, 194),
+         (89, 215, 29, 217, 23, 178))
+TAIL = ((78, 221), (135, 219, 164, 174, 213, 166),
+        (188, 177, 188, 202, 145, 220), (120, 231, 94, 228, 78, 221))
+LAYERS = (("star", STAR), ("light", LEFT), ("light", RIGHT), ("light", PEAK),
+          ("shade", FACET), ("snow", CLOUD), ("mist", TAIL))
+SMALL = (
+    ("star", ((128, 9), (138, 26), (156, 32), (138, 40), (128, 54), (118, 40), (100, 32), (118, 26))),
+    ("light", ((18, 151), (73, 75), (95, 103), (128, 66), (164, 102), (182, 76),
+               (229, 136), (199, 130), (182, 115), (160, 141), (128, 104), (82, 163),
+               (64, 137), (76, 124), (72, 115), (53, 137))),
+    ("snow", ((20, 174), (24, 140, 57, 135, 68, 162), (44, 156, 43, 185, 77, 179),
+              (140, 173, 185, 110, 241, 150), (183, 146, 154, 215, 75, 214), (40, 214, 20, 199, 20, 174))),
+    ("mist", ((83, 228), (142, 218, 156, 187, 215, 173), (181, 201, 158, 247, 83, 228))),
+)
 
 
-def _stroke(pts: tuple[Point, ...], w: float, x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """Every sample within w/2 of the polyline ``pts``: a stroke with round ends and joins."""
-    out = np.zeros(x.shape, dtype=bool)
-    for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
-        dx, dy = bx - ax, by - ay
-        t = np.clip(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0.0, 1.0)
-        out |= (x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2 <= (w / 2) ** 2
-    return out
+def _edges(path: PathSpec):
+    """Flatten a cubic to subpixel steps, retaining exact joins between paths."""
+    a = path[0]
+    for segment in (*path[1:], path[0]):
+        if len(segment) == 2:
+            yield a, segment
+            a = segment
+            continue
+        x, y = a
+        cx, cy, dx, dy, ex, ey = segment
+        for i in range(1, 33):
+            t = i / 32
+            s = 1 - t
+            b = (x*s**3 + 3*cx*s*s*t + 3*dx*s*t*t + ex*t**3, y*s**3 + 3*cy*s*s*t + 3*dy*s*t*t + ey*t**3)
+            yield a, b
+            a = b
+
+
+def _inside(path: PathSpec, coords: np.ndarray) -> np.ndarray:
+    mask = np.zeros((len(coords), len(coords)), dtype=bool)
+    for (x, y), (xx, yy) in _edges(path):
+        if y == yy:
+            continue
+        start, stop = np.searchsorted(coords, sorted((y, yy)))
+        edge = x + (coords[start:stop] - y) * (xx - x) / (yy - y)
+        mask[start:stop] ^= coords < edge[:, None]
+    return mask
 
 
 def draw(size: int) -> np.ndarray:
-    """The icon at ``size`` px: an RGBA uint8 array (size, size, 4)."""
+    """Antialiased RGBA using the same paints and outlines as the SVG."""
     n = size * _SUPER
-    c = (np.arange(n) + 0.5) / n * GRID  # the samples' centres in grid units
-    x, y = np.meshgrid(c, c)
-    r = RADIUS
-    dx = np.maximum(np.maximum(r - x, x - (GRID - r)), 0)
-    dy = np.maximum(np.maximum(r - y, y - (GRID - r)), 0)
-    square = dx * dx + dy * dy <= r * r
-    summit, w, strokes = _snapped(size)
-    rgb = np.zeros((n, n, 3), dtype=float)
-    rgb[:] = BACKGROUND
-    rgb[_inside(summit, x, y)] = GOLD
-    for pts in strokes:
-        rgb[_stroke(pts, w, x, y)] = SNOW
-    alpha = square.astype(float)
-    rgb *= alpha[..., None]
-    # average each _SUPER x _SUPER block (premultiplied), then un-premultiply
+    c = (np.arange(n) + .5) / n * SVG_SIDE
+    d = np.maximum(np.abs(c - 128) - (128 - RADIUS), 0) ** 2
+    distance = d[:, None] + d
+    alpha = distance <= RADIUS**2
+    rgb = np.zeros((n, n, 3), dtype=np.float32)
+
+    def paint(name, mask):
+        start, stop, a, b = PAINTS[name]
+        first, last = [np.array(list(bytes.fromhex(h[1:])), dtype=np.float32) for h in (a, b)]
+        values = first + np.clip((c - start) / (stop - start), 0, 1)[:, None] * (last - first)
+        np.copyto(rgb, values[:, None, :], where=mask[:, :, None], casting="unsafe")
+
+    paint("edge", alpha)
+    paint("night", distance <= (RADIUS - (7 if size <= 24 else 4))**2)
+    for colour, path in SMALL if size <= 20 else LAYERS:
+        paint(colour, _inside(path, c))
     a = alpha.reshape(size, _SUPER, size, _SUPER).mean(axis=(1, 3))
     rgb = rgb.reshape(size, _SUPER, size, _SUPER, 3).mean(axis=(1, 3))
-    with np.errstate(divide="ignore", invalid="ignore"):
-        rgb = np.where(a[..., None] > 0, rgb / np.maximum(a[..., None], 1e-9), 0)
     out = np.zeros((size, size, 4), dtype=np.uint8)
-    out[..., :3] = np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
-    out[..., 3] = np.clip(np.rint(a * 255), 0, 255).astype(np.uint8)
+    out[..., :3] = np.clip(np.rint(rgb / np.maximum(a[..., None], 1e-9)), 0, 255).astype(np.uint8)
+    out[..., 3] = np.rint(a * 255).astype(np.uint8)
     return out
 
 
@@ -161,7 +155,6 @@ def ico_bytes(sizes: tuple[int, ...] = SIZES) -> bytes:
 
 # ------------------------------------------------------------------ the same shapes as SVG text
 
-SVG_SIDE = 256  # the viewBox: 16 px a grid unit
 MARK_SVG = "cloudpeak/web/logo.svg"  # served at /static/logo.svg
 WORDMARK_SVGS = {"docs/wordmark-light.svg": False, "docs/wordmark-dark.svg": True}  # the README's, for a light / dark page
 FONT_CJK = ("'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Hiragino Sans GB','Noto Sans CJK SC',"
@@ -169,28 +162,26 @@ FONT_CJK = ("'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Hiragino Sans
 FONT_LATIN = "'Segoe UI','Helvetica Neue',Helvetica,Arial,sans-serif"
 
 
-def _hex(colour: tuple[int, int, int]) -> str:
-    return "#%02x%02x%02x" % colour
-
-
-def _n(v: float) -> str:
-    """A grid length in viewBox units, without trailing zeros."""
-    s = f"{v * SVG_SIDE / GRID:.2f}".rstrip("0").rstrip(".")
-    return "0" if s in ("-0", "") else s
-
-
-def _points(pts: tuple[Point, ...]) -> str:
-    return " ".join(f"{_n(x)},{_n(y)}" for x, y in pts)
+def _outline(path: PathSpec) -> str:
+    return " ".join(("M" if i == 0 else "C" if len(p) == 6 else "L") + " ".join(map(str, p))
+                    for i, p in enumerate(path)) + " Z"
 
 
 def svg_body(indent: str = "  ") -> list[str]:
-    """The mark's elements (the grid's shapes as they are, no snap): the square, the summit, the three strokes."""
-    i = indent
-    return [f'{i}<rect width="{SVG_SIDE}" height="{SVG_SIDE}" rx="{_n(RADIUS)}" fill="{_hex(BACKGROUND)}"/>',
-            f'{i}<polygon points="{_points(SUMMIT)}" fill="{_hex(GOLD)}"/>',
-            f'{i}<g fill="none" stroke="{_hex(SNOW)}" stroke-width="{_n(STROKE)}" stroke-linecap="round" stroke-linejoin="round">',
-            *(f'{i}  <polyline points="{_points(pts)}"/>' for pts in STROKES),
-            f'{i}</g>']
+    elements = ["<defs>"]
+    for name, (y1, y2, start, end) in PAINTS.items():
+        elements.extend([
+            f'  <linearGradient id="{name}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="{y1}" y2="{y2}">',
+            f'    <stop stop-color="{start}"/><stop offset="1" stop-color="{end}"/>',
+            '  </linearGradient>',
+        ])
+    elements.extend([
+        '</defs>',
+        f'<rect width="256" height="256" rx="{RADIUS}" fill="url(#edge)"/>',
+        f'<rect x="4" y="4" width="248" height="248" rx="{RADIUS-4}" fill="url(#night)"/>',
+    ])
+    elements.extend(f'<path d="{_outline(path)}" fill="url(#{paint})"/>' for paint, path in LAYERS)
+    return [indent + line for line in elements]
 
 
 def svg() -> str:

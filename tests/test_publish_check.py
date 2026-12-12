@@ -25,6 +25,16 @@ spec.loader.exec_module(PC)
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
 
+def test_only_the_two_original_backgrounds_pass_by_name_and_content():
+    paths = {f"cloudpeak/web/summit-{time}.webp" for time in ("dawn", "night")}
+    assert set(PC.ALLOWED_BINARY) == paths
+    for path in paths:
+        data = (REPO / path).read_bytes()
+        assert not PC.public_findings([(path, data)])
+        for changed in [(path, data + b"!"), ("cloudpeak/web/other.webp", data)]:
+            assert [issue.kind for issue in PC.public_findings([changed])] == ["binary"]
+
+
 @needs_git
 def test_the_tracked_files_carry_nothing_a_public_repository_should_not():
     if not (REPO / ".git").exists():
@@ -236,3 +246,84 @@ def test_the_findings_line_says_when_the_private_checks_did_not_run(tmp_path, ca
     assert out[-1] == "findings: none (without the private checks: no logs/games or data/local_identity.json there)"
     assert PC.main(["--repo", str(repo), "--no-private"]) == 0
     assert capsys.readouterr().out.splitlines()[-1] == "findings: none (without the private checks: --no-private)"
+
+
+@needs_git
+def test_public_baseline_is_opt_in_and_accepts_a_worktree_or_a_public_parent(tmp_path, capsys):
+    home, repo = tmp_path / "local", tmp_path / "release"
+    games = home / "logs" / "games"
+    games.mkdir(parents=True)
+    player = "Amber" + "Heron"
+    (games / "index.jsonl").write_text(json.dumps({"riot_id": player + "#ABC"}) + "\n", encoding="utf-8")
+    repo.mkdir()
+    path = repo / "notes.md"
+    old = f"first\n{player}\nlast\n".encode()
+    path.write_bytes(old)
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "Initial public files")
+    parent = PC.git(repo, "rev-parse", "HEAD").decode().strip()
+    args = ["--repo", str(repo), "--private-from", str(home), "--list"]
+    checked = args + ["--public-baseline", parent]
+    assert PC.main(args + ["--worktree"]) == 1
+    assert "notes.md:2: player-name:" in capsys.readouterr().out
+    # A new line shifts the number. The same UTF-8 text on a CRLF checkout still matches.
+    path.write_bytes(b"preface\r\n" + old.replace(b"\n", b"\r\n"))
+    assert PC.main(checked + ["--worktree"]) == 0
+    out = capsys.readouterr().out
+    assert "1 unchanged player-name lines" in out and "unchanged player-name: notes.md:3" in out
+    assert "findings: none" in out and player not in out
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "Add a preface")
+    assert PC.main(checked) == 0
+    assert "commits: 2 reachable from HEAD" in capsys.readouterr().out
+    assert PC.main(args) == 1
+    assert "notes.md:3: player-name:" in capsys.readouterr().out
+    # Both old and new commits' messages must still be scanned.
+    _git(repo, "commit", "--allow-empty", "-qm", player)
+    assert PC.main(checked) == 1
+    out = capsys.readouterr().out
+    assert "commit " in out and ":1: player-name:" in out and player not in out
+
+
+@needs_git
+def test_public_baseline_requires_the_full_id_of_an_existing_ancestor_commit(tmp_path, capsys):
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "commit", "--allow-empty", "-qm", "first")
+    prior = PC.git(tmp_path, "rev-parse", "HEAD").decode().strip()
+    tree = PC.git(tmp_path, "rev-parse", "HEAD^{tree}").decode().strip()
+    _git(tmp_path, "commit", "--allow-empty", "-qm", "later")
+    later = PC.git(tmp_path, "rev-parse", "HEAD").decode().strip()
+    for bad in ("HEAD", prior[:12], "f" * 40, tree, later):
+        assert PC.main(["--repo", str(tmp_path), "--ref", prior, "--public-baseline", bad]) == 2
+        assert "cannot run:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("path,current,lines", [
+    ("other.py", b"a\nBirch\nb\nc\n", [2]),  # copied or renamed
+    ("same.py", b"a\n Birch\nb\nc\n", [2]),  # whitespace is content
+    ("same.py", b"a\nBirch Birch\nb\nc\n", [2]),  # an extra occurrence in a line
+    ("same.py", b"a\nBirch\nb\nc\nBirch\n", [2, 5]),  # ambiguous duplicate: keep both findings
+    ("same.py", b"a\nb\nc\nBirch\n", [4]),  # the old line was removed and added elsewhere
+    ("same.py", b"a\nBirch\nb\nnew Birch\nc\n", [4]),  # another use is still reported
+    ("same.py", b"a\nBirch\nb\n\xff\n", [2]),  # invalid UTF-8 cannot qualify
+])
+def test_no_exemption_for_a_new_changed_or_ambiguous_line(path, current, lines):
+    private = PC.Private(set(), {"Birch"}, set(), "example")
+    baseline = PC.PublicBaseline({"same.py": b"a\nBirch\nb\nc\n"})
+    findings = PC.private_findings([(path, current)], private, baseline=baseline)
+    assert [(f.kind, f.line) for f in findings] == [("player-name", n) for n in lines]
+
+
+def test_baseline_never_filters_paths_game_ids_puuids_or_commit_text():
+    player, gid, puuid = "Birch", "1234567890", "abcd1234" * 4
+    line = f"{player} {gid} {puuid}\n".encode()
+    private = PC.Private({gid}, {player}, {puuid}, "sample")
+    files = [("Birch.txt", line)]
+    baseline = PC.PublicBaseline(dict(files))
+    issues = PC.private_findings(files, private, baseline=baseline)
+    assert {(f.line, f.kind) for f in issues} == {(0, "player-name"), (1, "puuid"), (1, "game-id")}
+    assert all(f.path == "<player-name>.txt" for f in issues + baseline.reviewed)
+    # paths=False is the mode used for commit messages.
+    issues = PC.private_findings(files, private, paths=False, baseline=baseline)
+    assert {f.kind for f in issues} == {"player-name", "game-id", "puuid"}

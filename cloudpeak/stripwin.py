@@ -1194,7 +1194,7 @@ class StripController:
         win = self._win
         return small_text(self.settings, getattr(win, "target", None)) if win is not None else None
 
-    def shutdown(self, timeout: float = CLOSE_WAIT_S * 3) -> None:
+    def shutdown(self, timeout: float | None = None) -> None:
         """Close the window and stop the thread (also at exit)."""
         self._stop.set()
         self._wake.set()
@@ -1205,6 +1205,9 @@ class StripController:
         if win is not None:
             win.close()
             self._event("close", reason="exit")
+        # A mode change can retire many strips in one process. Their event handlers
+        # retain the old monitor, including the OCR models and the last game.
+        atexit.unregister(self.shutdown)
 
     # -- the thread
 

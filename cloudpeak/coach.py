@@ -238,9 +238,9 @@ def context_for_game(
         marks_path=Path(marks_path) if marks_path is not None else review.MARKS_PATH,
         alias=alias,
     )
-    from .games import GameRecorder
+    from .games import recorded_games
 
-    record = next((g for g in GameRecorder(out_dir=games_dir).games() if str(g.get("game_id")) == str(game_id)), None)
+    record = next((g for g in recorded_games(games_dir) if str(g.get("game_id")) == str(game_id)), None)
     if record is None:
         raise CoachError("找不到这局的记录")
     block = next((g for g in data["games"] if g["id"] == str(game_id)), None)

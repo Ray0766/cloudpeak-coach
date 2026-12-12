@@ -23,18 +23,22 @@ import cloudpeak.stripwin as S  # noqa: E402
 from test_fit import HAVE, free_port  # noqa: E402
 
 # (game size, display scaling %): the smallest and the largest window in CSS px, the design's own size, the
-# scalings whose px do not divide evenly, and a laptop's 1366 x 768 game - under 1080 lines the strip is small
-# (stripwin.small_text) but it is the same strip: its controls are where the page says and can be clicked
+# scalings whose px do not divide evenly, and a laptop's 1366 x 768 game. Its larger type and controls depend
+# on physical size: a high-DPI display at the same resolution must get the same layout.
 CELLS = (((1920, 1080), 100), ((1920, 1080), 125), ((1920, 1080), 200), ((2560, 1440), 150), ((3840, 2160), 100), ((3840, 2160), 175),
-         ((1366, 768), 100))
+         ((1366, 768), 100), ((1366, 768), 150))
 PROBE = """(async () => {
   await new Promise((r) => setTimeout(r, 400));
   const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
   const first = document.querySelector('#strip > :first-child');
   const kids = first ? Array.from(first.children).filter((k) => k.getBoundingClientRect().width > 0) : [];
   const second = first && first.nextElementSibling;
+  const frame = document.getElementById('strip-frame');
+  const scale = new DOMMatrix(getComputedStyle(frame).transform).a * devicePixelRatio;
+  const font = (sel) => scale * parseFloat(getComputedStyle(document.querySelector(sel)).fontSize);
   return { iw: innerWidth, ih: innerHeight, fit: document.documentElement.classList.contains('fit'),
-    frame: box(document.getElementById('strip-frame')),
+    frame: box(frame), small: frame.classList.contains('small-screen'),
+    call: font('.s-call .t, .s-pick .nm'), target: font('.s-name'), button: font('.s-ctl'),
     rail: Array.from(document.querySelectorAll('#strip-rail .s-ctl')).map((b) => [b.textContent, b.dataset.ctl || null].concat(box(b))),
     firstRight: Math.max(0, ...kids.map((k) => k.getBoundingClientRect().right)),
     secondTop: second ? second.getBoundingClientRect().top : null,
@@ -51,7 +55,7 @@ def css_size(game, pct):
 @pytest.mark.skipif(not HAVE, reason="needs Microsoft Edge, Node.js and the real local data (data/sets, logs/games)")
 def test_the_strip_window_shows_the_whole_design_with_its_controls_at_every_game_size(tmp_path):
     sizes = [css_size(game, pct) for game, pct in CELLS]
-    assert sizes == ["490x219@1", "392x175@1.25", "245x110@2", "435x195@1.5", "980x438@1", "560x250@1.75", "348x155@1"]
+    assert sizes == ["490x219@1", "392x175@1.25", "245x110@2", "435x195@1.5", "980x438@1", "560x250@1.75", "348x155@1", "232x103@1.5"]
     # the fit check runs on the checkout's real local data, whatever home the suite itself runs in, and with a
     # temp folder of this test: what Edge and the check leave behind stays out of the user's own temp folder
     temp = tmp_path / "temp"
@@ -71,6 +75,9 @@ def test_the_strip_window_shows_the_whole_design_with_its_controls_at_every_game
         rep, p = r["report"], r["report"]["probe"]
         assert not rep["hOverflow"] and not rep["outside"] and not rep["small"], (where, rep["hOverflow"], rep["outside"][:3], rep["small"][:3])
         assert p["fit"] and p["frame"] == pytest.approx([0, 0, p["iw"], p["ih"]], abs=0.6), where  # the design fills the window
+        assert p["small"] == (r["size"] in {"348x155", "232x103@1.5"}), where
+        if p["small"]:
+            assert not rep["clipped"] and p["call"] >= 14 and p["target"] >= 12 and p["button"] >= 11, (where, rep["clipped"], p)
         assert [c[1] for c in p["rail"]] == [{"stress": "unlock", "offer_open": "lock"}[r["state"]], "next", "hide"], where
         left = min(c[2] for c in p["rail"])
         assert all(0 <= c[2] < c[4] <= p["iw"] + 0.6 and 0 <= c[3] < c[5] <= p["ih"] for c in p["rail"]), where
@@ -137,7 +144,7 @@ def test_the_note_that_names_missing_readings_is_whole_beside_the_controls_at_ev
         keys = keys or [r.key for r in READINGS if r.announce]
         return readings_view({"readings": {"missing": [{"key": k} for k in keys]}, "match": {"me": {"health": 46, "alive": True}}})["lines"]
 
-    sizes = [css_size(game, pct) for game, pct in (((1920, 1080), 100), ((3840, 2160), 175), ((1366, 768), 100))]
+    sizes = [css_size(game, pct) for game, pct in (((1920, 1080), 100), ((3840, 2160), 175), ((1366, 768), 100), ((1366, 768), 150))]
     temp = tmp_path / "temp"
     temp.mkdir()
     env = {k: v for k, v in os.environ.items() if k != "CLOUDPEAK_HOME"}
@@ -165,8 +172,11 @@ def test_the_note_that_names_missing_readings_is_whole_beside_the_controls_at_ev
         else:  # in the first row: one of its forms, ending before the controls, and nothing beside it cut for it
             assert note["text"] in lines and note["box"][2] <= rail_left + 0.6 and "has-read" in row["cls"], (where, note)
             assert not row["cutKids"] or note["text"] == lines[-1], (where, row["cutKids"], note["text"])
-        seen.setdefault(r["state"], set()).add((note["text"], note["own"]))
-    # the same strip at every size (the design is scaled, not laid out again): one answer per state
+        small = r["size"] in {"348x155", "232x103@1.5"}
+        if small:
+            assert not rep["clipped"] and not row["cutKids"], (where, row, rep["clipped"])
+        seen.setdefault((r["state"], small), set()).add((note["text"], note["own"]))
+    # The small-screen layout can give the note its own line. DPI alone must not change that.
     assert all(len(v) == 1 for v in seen.values()), seen
 
 

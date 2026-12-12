@@ -127,9 +127,11 @@ def test_the_packaged_text_files_have_the_line_endings_git_keeps_whatever_the_ch
     (tmp_path / "web" / "page.html").write_bytes(b"<p>a</p>\r\n<p>b</p>\r\n")
     (tmp_path / "mod.py").write_bytes(b"x = 1\n")
     (tmp_path / "web" / "model.onnx").write_bytes(b"\x00\r\n\x01")
+    (tmp_path / "web" / "summit-dawn.webp").write_bytes(b"RIFF\r\n\x00\x00WEBP")
     assert build.lf_endings(tmp_path) == 1
     assert (tmp_path / "web" / "page.html").read_bytes() == b"<p>a</p>\n<p>b</p>\n"
     assert (tmp_path / "web" / "model.onnx").read_bytes() == b"\x00\r\n\x01"  # not a text file: untouched
+    assert (tmp_path / "web" / "summit-dawn.webp").read_bytes() == b"RIFF\r\n\x00\x00WEBP"
 
 
 def test_the_version_resource_names_the_program(tmp_path):

@@ -155,8 +155,9 @@ def test_a_file_that_is_not_a_pack_is_said_so(tmp_path):
 
 def test_the_names_a_pack_may_hold():
     ok = ["sets/19/setdata.json", "ext/metatft/unit-items-1100-DA_Ahri19.json", "ext/icons/hud/gold.png", "ext/blitz/raw-19.json",
-          "ext/opgg/collab-19.json"]
-    no = ["sets/18/setdata.json", "ext/opgg/collab-18.json", "ext/opgg/other-19.json", "ext/opgg/collab-19.json.tmp", "ext/metatft/unit-items-pbe-DA_Ahri19.json", "ext/icons/../../x.png", "ext/icons/items/../a.png",
+          "ext/opgg/collab-19.json", "ext/datatft/rank-19.json"]
+    assert not dp.allowed("ext/datatft/rank-19.json", "19", "pbe")
+    no = ["ext/datatft/rank-18.json", "ext/datatft/unrelated.json", "sets/18/setdata.json", "ext/opgg/collab-18.json", "ext/opgg/other-19.json", "ext/opgg/collab-19.json.tmp", "ext/metatft/unit-items-pbe-DA_Ahri19.json", "ext/icons/../../x.png", "ext/icons/items/../a.png",
           "ext\\icons\\items\\a.png", "/sets/19/setdata.json", "ext/academy/19/backup/1/comps.yaml", "logs/app.log", "plan.json",
           "layouts.json"]
     assert all(dp.allowed(n, "19", "latest") for n in ok)

@@ -461,6 +461,14 @@ def latest_records(lines: Iterable[str]) -> list[dict[str, Any]]:
     return list(latest.values())
 
 
+def recorded_games(directory: Path = GAMES_DIR) -> list[dict[str, Any]]:
+    """Read only the coach's saved history, without constructing a client recorder."""
+    try:
+        return latest_records(read_lines(Path(directory) / "index.jsonl"))
+    except OSError:
+        return []
+
+
 def _local_text(ts: float | None) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else ""
 
@@ -595,11 +603,7 @@ class GameRecorder:
         return fixed
 
     def games(self) -> list[dict[str, Any]]:
-        try:
-            lines = read_lines(self.index_path)
-        except OSError:
-            return []
-        return latest_records(lines)
+        return recorded_games(self.out_dir)
 
     # ------------------------------------------------------------ identity
 

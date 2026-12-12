@@ -33,6 +33,7 @@ class PlanStore:
         self._lock = threading.Lock()
         self._comps: list[str] = []
         self._locked: dict[str, Any] | None = None  # {"comp": id, "game": str | None}
+        self._allow_locks = True
         self._game: Any = _UNKNOWN  # the game the live loop reported last
         self._load()
 
@@ -71,6 +72,16 @@ class PlanStore:
     def pins(self) -> list[str]:
         with self._lock:
             return list(self._comps)
+
+    def allow_locks(self, enabled: bool) -> None:
+        """Data mode keeps pins, but forgets the game and rejects delayed in-game clicks."""
+        with self._lock:
+            self._allow_locks = enabled
+            if not enabled:
+                self._game = None
+                if self._locked is not None:
+                    self._locked = None
+                    self._save()
 
     def aim(self) -> list[str]:
         """The list the target is picked from (``panel.pick_target`` reads its first entry):
@@ -118,7 +129,7 @@ class PlanStore:
             cleaned.append(cid)
         with self._lock:
             self._comps = cleaned
-            if lock is None:
+            if lock is None or not self._allow_locks:
                 self._locked = None
             elif not (self._locked is not None and self._locked["comp"] == lock and self._applies()):  # else: the same lock posted back
                 game = self._game if self._game is not _UNKNOWN else None

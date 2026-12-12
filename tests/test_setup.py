@@ -337,7 +337,10 @@ SYSTEM32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="a Windows batch file")
-def test_setup_bat_double_clicked_runs_the_three_stages_in_order_and_no_piece_of_it_is_taken_for_a_command(tmp_path):
+def test_setup_bat_double_clicked_runs_the_three_stages_in_order_and_no_piece_of_it_is_taken_for_a_command(tmp_path, monkeypatch):
+    # The pip stand-in changes from exit(0) to exit(1) in the same second, with the same size.
+    # Do not reuse the first run's timestamp-based bytecode when exercising the failure path.
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     box = _scratch_clone(tmp_path, venv=True)
     status, out = _double_click(box / "setup.bat", "--set", "19")
     lines = out.splitlines()

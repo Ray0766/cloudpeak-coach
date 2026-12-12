@@ -64,9 +64,12 @@ def test_the_comps_tables_say_how_to_get_the_expert_lists_in_the_run(run):
         hint = payload["refetch"]
         assert (says_the_app_way(hint) and "重新取数据" in hint) if run == "app" else hint == "python -m cloudpeak sheets import"
     # the pages draw the server's words and name no command of their own
-    for page in ("app.js", "home.js"):
-        text = (ROOT / "cloudpeak" / "web" / page).read_text(encoding="utf-8")
-        assert ".refetch" in text and "还没有阵容表" in text
+    # Both the in-game layer and the pre-game page use the same home.js table.
+    web = ROOT / "cloudpeak" / "web"
+    text = (web / "home.js").read_text(encoding="utf-8")
+    assert ".refetch" in text and "还没有阵容表" in text
+    assert "renderHome.compsTable(" in (web / "comptable.js").read_text(encoding="utf-8")
+    assert "/api/sheets" not in (web / "app.js").read_text(encoding="utf-8")
 
 
 def test_the_empty_stats_pages_say_how_to_fetch_the_data_in_the_run(run):
@@ -178,6 +181,12 @@ def test_every_command_the_panels_words_name_goes_through_for_player():
                     bad.append(f"{name}:{line}: {text[:60]}")
     assert bad == []
     for page in (ROOT / "cloudpeak" / "web").glob("*.*"):
+        if page.name in {"summit-dawn.webp", "summit-night.webp"}:
+            # Only the two local backgrounds are binary. Do not silently skip arbitrary non-UTF-8 files.
+            with page.open("rb") as f:
+                header = f.read(12)
+            assert header[:4] == b"RIFF" and header[8:] == b"WEBP", page.name
+            continue
         text = page.read_text(encoding="utf-8")
         code = re.sub(r"//[^\n]*|/\*.*?\*/|<!--.*?-->", "", text, flags=re.S)  # comments may name it
         assert COMMAND not in code, page.name

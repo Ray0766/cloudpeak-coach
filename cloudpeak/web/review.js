@@ -617,13 +617,14 @@ function sayOldProgram() {
   host.appendChild(oldLine());
 }
 
-const REVIEW_API = 3;
+const REVIEW_API = 4;
 
 async function checkProgram() {
   try {
     const r = await fetch('/api/state');
     const d = await r.json();
     if (!(d && typeof d.api === 'number' && d.api >= REVIEW_API)) sayOldProgram();
+    if (d?.state && typeof syncMode === 'function') syncMode(d.state);
     if (d && d.state && d.state.ui_theme && typeof applyTheme === 'function') applyTheme(d.state.ui_theme);
   } catch (e) { /* not reached: load() says what failed */ }
 }
@@ -679,7 +680,7 @@ async function load() {
   const wrap = document.getElementById('games');
   while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
   if (!(data.games || []).length) {
-    wrap.appendChild(el('div', 'block app-panel empty', '还没有录到完整的对局记录，打完一局后这里会自动出现血量曲线与棋盘复盘。'));
+    wrap.appendChild(el('div', 'block app-panel empty', '本机暂无完整对局记录。数据模式不录制新对局，已有记录可在这里查看。'));
   } else {
     (data.games || []).forEach((g, idx) => wrap.appendChild(gameBlock(g, idx)));
   }
@@ -687,4 +688,6 @@ async function load() {
 
 mountBar();
 checkProgram();
+window.addEventListener('focus', checkProgram);
+setInterval(() => { if (!document.hidden) checkProgram(); }, 5000);
 load();

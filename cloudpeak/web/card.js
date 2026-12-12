@@ -822,7 +822,7 @@ function levelRows(card) {
 // one entry - another source's copy, or the same main carry and main trait with a flex unit or two of its own. Each row:
 // its letter, name, source, average place and games, and what its board has (+) and lacks (−) against this card's;
 // ``ctx.seeVariant(v)`` (the page's 看卡) opens its own card.
-const SOURCE_NAME = { blitz: 'Blitz', metatft: 'MetaTFT', academy: 'TFT Academy' };
+const SOURCE_NAME = { blitz: 'Blitz', metatft: 'MetaTFT', academy: 'TFT Academy', featured: '攻略快照' };
 
 function variantRows(card, ctx) {
   return (card.variants || []).filter((v) => v && v.key).map((v) => {
@@ -852,6 +852,7 @@ function levelUpNow(card, ctx) {
 // lists him)
 function shownCarries(card) {
   const cs = card.carries || [];
+  if (card.guide_equipment) return cs;
   const out = cs.slice(0, 3);
   const main = cs.find((c) => c.tank && c.tank.rank === 0);
   if (main && !out.includes(main)) out.push(main);
@@ -943,15 +944,21 @@ function buildsCol(card, ctx) {
       if (i && i.id && !seen.has(i.id)) { seen.add(i.id); more.push(i); }
     });
     const shown = new Set();
-    [build, more.slice(0, 3), more.slice(3, 6)].slice(0, rows).forEach((list, r) => {
-      if (!list.length || (r > 0 && list.length < 3)) return;
+    // The two published builds are independent sets. Repeated items are intentional.
+    const sets = card.guide_equipment ? [build, c.alternatives || []] : [build, more.slice(0, 3), more.slice(3, 6)].slice(0, rows);
+    sets.forEach((list, r) => {
+      if (!list.length || (!card.guide_equipment && r > 0 && list.length < 3)) return;
       const row = el('div', 'cc-build-row r' + (r + 1));
+      if (card.guide_equipment) {
+        row.classList.add('guide-set');
+        row.dataset.source = r === 0 ? '一图流' : '榜单';
+      }
       list.forEach((i) => {
         shown.add(i.id);
         const cls = (r === 0 && i.core ? 'core' : '') + (r === 0 && i.fill ? ' fill' : '') + (next && next.item === i.id ? ' next' : '') + (held.has(i.id) ? ' held' : '');
         const what = i.fill ? fillTip(i) : i.core ? '（核心）' : c.tank && !c.tank.same ? '（主坦按统计）' : '（成装）';
         row.appendChild(ico('items', i.id, i.name, { cls: ('cc-item ' + cls).trim(),
-          title: i.name + (r === 0 ? what : '（也常带）') + (held.has(i.id) ? '（已有）' : '') }));
+          title: i.name + (card.guide_equipment ? '（' + row.dataset.source + '）' : r === 0 ? what : '（也常带）') + (held.has(i.id) ? '（已有）' : '') }));
       });
       grid.appendChild(row);
     });
@@ -1183,7 +1190,7 @@ function lockChip(t) {
 function tierOf(card) {
   const s = card.stats || {};
   if (isNum(s.tier) && CARD_TIER[s.tier]) return CARD_TIER[s.tier];
-  return /^[SABCD]$/.test(String(s.rating || '')) ? s.rating : null;
+  return /^[SABCDX]$/.test(String(s.rating || '')) ? s.rating : null;
 }
 
 // the copy icon (two sheets, drawn in CSS) and its status; the import warning is in its tooltip and after a copy
@@ -1236,7 +1243,8 @@ function jazzLines(j) {
   const bits = ['开 ' + j.active + ' 个羁绊', '爵士乐 ' + j.count + ' 个' + (j.tier ? '（' + j.tier + ' 档）' : '')];
   if (isNum(j.hp)) bits.push('生命值 +' + j.hp + '%', '伤害增幅 +' + j.amp + '%');
   const head = para('爵士乐多羁绊：' + bits.join(' · '), 'sub-line collab-head');
-  head.appendChild(j.first ? chip('首推', 'green', j.rank) : chip('不是首推', 'orange', j.rank));
+  head.appendChild(j.first == null ? chip('统计不足', '', j.rank) :
+    j.first ? chip('首推', 'green', j.rank) : chip('不是首推', 'orange', j.rank));
   const where = (j.emblems || []).map((e) => e.name + '纹章给' + e.unit_name);
   if (j.band) where.push('娑娜客串' + j.band.name);
   const out = [head, para(j.why, 'sub-line soft')];
@@ -1394,6 +1402,31 @@ function renderCard(ctx, card) {
   // Title and status first so the player instantly knows which comp the card shows; board & builds right underneath,
   // then the recommended augments strip and the tempo / carousel / emblem boxes.
   wrap.appendChild(cardHead(card, ctx));
+  if (card.source === 'datatft') {
+    const info = el('div', 'db-source-note');
+    const stats = card.stats || {};
+    const metrics = [isNum(stats.avg_place) && '均名 ' + stats.avg_place.toFixed(2),
+      isNum(stats.top4) && '前四 ' + (100 * stats.top4).toFixed(1) + '%',
+      isNum(stats.win) && '登顶 ' + (100 * stats.win).toFixed(1) + '%',
+      isNum(stats.pick_raw) && '出场率原值 ' + stats.pick_raw + '（单位未标）'].filter(Boolean);
+    const when = (card.detail_updated || card.updated || '').replace('T',' ').slice(0,16);
+    add(info, el('b', '', '云顶大数据 · ' + card.patch + (card.detail_updated ? ' · 明细更新 ' : ' · 榜单更新 ') + when),
+      el('span', '', metrics.join('　') || '暂未取得明细指标'));
+    if (card.board?.mine) add(info, el('span','','正在显示你保存的站位'));
+    else if (card.board?.source === 'datatft') add(info, el('span','', card.guide_equipment ?
+      '棋盘按一图流摆放。榜单另有推荐时，配装栏会分行标出。' : '站位来自一图流，装备采用榜单推荐。'));
+    for (const line of card.notes || []) add(info, el('span', '', line));
+    wrap.appendChild(info);
+  } else if (card.snapshot_stats) {
+    const s = card.snapshot_stats;
+    const snapshot = el('div', 'db-source-note');
+    add(snapshot, el('b', '', card.snapshot), el('span', '', '原图均名 ' + s.avg_place.toFixed(2) +
+      '　前四 ' + (100 * s.top4).toFixed(1) + '%　登顶 ' + (100 * s.win).toFixed(1) + '%　出场率原值 ' + s.pick_raw + '（单位未标）'));
+    for (const line of card.tips || []) add(snapshot, el('span', '', line));
+    wrap.appendChild(snapshot);
+  } else if (card.id === 'sona_max_cap') {
+    add(wrap, el('div', 'db-source-note', 'TFT Academy · 情境阵容。前期用合奏过渡，9 级稳住后上 10 找娑娜。洛的两个复制体仅占棋盘格，规划代码只计本体。'));
+  }
   const needs = needsHeroLine(card);
   if (needs) wrap.appendChild(needs);
   const co = collabLines(card);

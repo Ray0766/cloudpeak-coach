@@ -133,6 +133,11 @@ function tempoText(card) {
   const tp = card.tempo || {};
   const tv = T.view.tempo || {};
   const bits = [];
+  if (smallScreen) {
+    if (tp.roll_level) bits.push((tp.roll_stage ? tp.roll_stage + ' ' : '') + tp.roll_level + '级D');
+    if (isNum(tv.level)) bits.push('现' + tv.level + '级' + (tv.pace ? ' ' + tv.pace : ''));
+    return bits.join(' · ');
+  }
   if (tp.roll_level) bits.push(tp.roll_level + ' 级 D' + (tp.roll_stage ? '（' + tp.roll_stage + '）' : ''));
   if (isNum(tv.level)) bits.push('现在 ' + tv.level + ' 级' + (tv.pace ? '，' + tv.pace : ''));
   return bits.join(' · ');
@@ -198,16 +203,20 @@ function planningStrip(st, root, phase, boxes) {
   if (quest) root.appendChild(quest);
   const card = st.compcard && !st.compcard.error ? st.compcard : null;
   const steps = [];
-  let status = null;  // the line about the target: the last row the fit takes
+  let status = null;  // the line about the target: retained on a small screen
+  let dRow = null;
   if (card) {
     const rows = carryRows(st, card);
     const stop = T.view.stop;
-    let dRow = null;
     // the strip's short form (张 left out: 差 8 is copies), the full view says it in words
-    if (stop && stop.go.length) dRow = sRow('D', line(stop.go.map((r) => r.name + ' ' + r.star + '★ ' + (r.maybe ? '可能够了' : '差 ' + span(r.missing[0], r.missing[1]))).join(' · '), 'orange-t'));
-    else if (stop && stop.stop && !stop.idle) dRow = sRow('D', el('span', 'green-t', '可以停 D'));
+    if (stop && stop.go.length) {
+      const orders = stop.go.map((r) => r.name + ' ' + r.star + (smallScreen ? '★' : '★ ') +
+        (r.maybe ? '可能够了' : (smallScreen ? '差' : '差 ') + span(r.missing[0], r.missing[1])));
+      // Wrap between units, never between a name and how many more copies it needs.
+      dRow = sRow('D', smallScreen ? add(el('div', 's-orders orange-t'), orders.map((s) => el('span', '', s))) : line(orders.join(' · '), 'orange-t'));
+    } else if (stop && stop.stop && !stop.idle) dRow = sRow('D', el('span', 'green-t', '可以停 D'));
     const tt = tempoText(card);
-    const tRow = tt ? sRow('节奏', line(tt, '')) : null;
+    const tRow = tt ? sRow('节奏', line(tt, 's-tempo')) : null;
     const gRow = gearRow();
     const fRow = foeRow();
     status = statusRow();
@@ -234,8 +243,12 @@ function planningStrip(st, root, phase, boxes) {
   }
   if (sub) steps.push(() => sub.remove());
   if (car) steps.push(() => car.remove());
-  if (status) steps.push(() => status.remove());  // after the small print
+  if (status && !smallScreen) steps.push(() => status.remove());  // after the small print
   if (quest) steps.push(() => quest.remove());  // the task last: it is what the player forgets
+  // A long full-width note (or a carousel with an item and a holder) may leave no room for a whole
+  // board on a small screen. Keep the comp's name, the line about the target and the first carry.
+  if (smallScreen && card) steps.push(() => root.classList.add('no-board'));
+  if (smallScreen && dRow) steps.push(() => dRow.remove());
   return steps;
 }
 
@@ -380,7 +393,10 @@ function offerStrip(st, root, boxes) {
     boxes.push(...node.boxes);
     steps.push(() => node.classList.add('no-unplaced'));
     if (tr) steps.push(() => tr.remove());
-    steps.push(() => node.remove());
+    if (smallScreen) {
+      steps.push(() => root.classList.add('no-board'));
+      steps.push(() => cr.remove(), () => ar.remove());
+    } else steps.push(() => node.remove());
   }
   const s = T.view.strength;
   const per = vo.per_slot;
@@ -410,7 +426,7 @@ function readingsNote(root) {
   const cut = () => overflowingX(row) || Array.from(row.children).some(overflowingX);
   const shorter = (r.lines || []).slice(1);
   for (let i = 0; i < shorter.length && cut(); i += 1) n.textContent = shorter[i];
-  if (row !== root && row.parentNode && (overflowingX(n) || overflowingX(row))) {
+  if (row !== root && row.parentNode && (overflowingX(n) || overflowingX(row) || (smallScreen && cut()))) {
     row.classList.remove('has-read');
     n.textContent = r.line;
     n.classList.add('own');
@@ -424,13 +440,14 @@ function readingsNote(root) {
 // The strip window (cloudpeak/stripwin.py) opens /strip?fit=1 and sizes itself to the keep-out zone of the game
 // window, in physical px: 980 x 438 on a 4K game, 490 x 219 on a 1080p one, at any display scaling. The page lays
 // the strip out at its design size and scales the frame to the window (a transform: the layout, the 12px minimum
-// text and the fold all stay in design px), so the same strip shows at every resolution. A window of another
+// text and the fold all stay in design px). Below 1080p the same frame carries fewer, larger lines. A window of another
 // shape keeps the scale that fits both ways and gets the extra room. Without fit=1 (a browser tab, a strip
 // placed by hand in config.yaml) nothing is scaled.
 const DESIGN_W = 560;
 const DESIGN_H = 250;
 const QUERY = (() => { try { return new URLSearchParams(location.search); } catch (e) { return { get: () => null }; } })();
 const FIT = QUERY.get('fit') === '1';
+let smallScreen = false;
 
 function stripScale(w, h) { return Math.min(w / DESIGN_W, h / DESIGN_H); }
 
@@ -438,6 +455,10 @@ function layoutStrip() {
   if (!FIT || typeof window === 'undefined' || !isNum(window.innerWidth) || !(window.innerWidth > 0 && window.innerHeight > 0)) return 1;
   const frame = $('strip-frame');
   const k = stripScale(window.innerWidth, window.innerHeight);
+  // CSS px alone mistake a 1080p game at 200% for a tiny screen. Allow for a DIP of rounding on each
+  // edge of the 490 x 219 physical px window. Re-measure the rail too: its buttons change size.
+  smallScreen = k * (window.devicePixelRatio || 1) < 0.86;
+  frame.classList.toggle('small-screen', smallScreen);
   frame.style.width = (window.innerWidth / k) + 'px';
   frame.style.height = (window.innerHeight / k) + 'px';
   frame.style.transform = 'scale(' + k + ')';
@@ -446,7 +467,7 @@ function layoutStrip() {
 
 if (FIT) {
   document.documentElement.classList.add('fit');
-  window.addEventListener('resize', () => { layoutStrip(); stripMemo = ''; redraw(); });  // the fold is per size
+  window.addEventListener('resize', () => { layoutStrip(); stripMemo = ''; railMemo = ''; redraw(); });  // the fold is per size
 }
 
 let stripMemo = '';
@@ -468,6 +489,7 @@ function renderStrip(st) {
   if (stale) root.appendChild(line(stale, 's-stale'));
   const boxes = [root];
   const steps = phase === 'offer' && ((st.offer || {}).options || []).length ? offerStrip(st, root, boxes) : planningStrip(st, root, phase, boxes);
+  markLock(st);  // a long name may wrap beside the chip on a small screen: include it in the fold
   if (!stale) readingsNote(root);  // (a stale screen is the bigger news, and its line hides the first row)
   giveLine(root.querySelector('.s-call'));  // the note took the room 给 … had in the row: 给 … goes under it
   capCarousel(root.querySelector('.s-call'));  // what is left of the row: the carousel's items that fit, whole, then +N
@@ -584,9 +606,8 @@ function reportControls() {
 function renderAll(st) {
   drawRail(st, phaseOf(st), staleReason(st));  // before the strip: its first line ends where the rail starts
   renderStrip(st);
-  markLock(st);
   reportControls();
 }
 
 layoutStrip();
-start(renderAll, {});
+start(renderAll);

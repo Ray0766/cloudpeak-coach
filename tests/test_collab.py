@@ -19,7 +19,7 @@ from cloudpeak.hub import Hub
 from cloudpeak.models import Champion, Item, SetData, Trait
 from cloudpeak.panel import PanelInput, collab_hand, pick_reasons
 from cloudpeak.plan import PlanStore
-from cloudpeak.server import create_app
+from cloudpeak.server import COMP_KEY, create_app
 
 TANK = [comps.TANK_ITEM_TAG]
 COLLAB, T1, T2 = "DA_Collab19", "T_One", "T_Two"
@@ -434,6 +434,39 @@ def test_the_hands_emblems_are_slots_and_ride_in_the_card_key():
     assert collab.state_block(groups, {**chosen, "chosen": None, "key": None}, lk, slots)["jazz"] is None
 
 
+def test_jazz_never_spends_a_component_twice_even_across_different_bases():
+    sd = jazz_setdata()
+    spat, pan = comps.SPATULA, comps.FRYING_PAN
+    sd.items = [Item(id=i, kind="component") for i in (spat, pan, "vest", "rod")]
+    for base, partner, trait in [(spat, "vest", PENTA), (pan, "vest", GUARD), (spat, "rod", KDA), (pan, "rod", TA)]:
+        sd.items.append(Item(id=trait + "_Emblem", kind="emblem", composition=[base, partner], associated_traits=[trait]))
+    lk = Lookup(sd)
+    groups = jazz_groups()
+
+    def choices(*items):
+        return collab.emblem_slots(comps.hand_context(None, list(items), [], lk))
+
+    shared = choices(spat, pan, "vest")
+    assert shared == [[PENTA, GUARD]]
+    assert choices(spat, spat, "vest") == [[PENTA]]
+    assert choices(spat, spat, "vest", "vest") == [[PENTA], [PENTA]]
+    key = collab.jazz_key(1, shared)
+    assert len(comp_card(key, sd, collab=groups)["collab"]["jazz"]["emblems"]) == 1
+
+    # Two components give two ways to craft a pair. Mixing the two plans would reuse one component.
+    slots = choices(KDA + "_Emblem", spat, pan, "vest", "rod")
+    assert isinstance(slots, collab.LinkedEmblems)
+    expected = {(KDA, *sorted((PENTA, TA))), (KDA, *sorted((KDA, GUARD)))}
+    assert set(slots.combos) == expected
+    block = collab.state_block(groups, {"chosen": 1}, lk, slots)["jazz"]
+    assert block["linked"] and len(block["emblems"]) == 3
+    assert COMP_KEY.fullmatch(block["key"]) and collab.parse_key(block["key"], lk) == (1, slots)
+    card = comp_card(block["key"], sd, metatft={"unit_items": jazz_table()}, collab=groups)
+    assert tuple(e["trait"] for e in card["collab"]["jazz"]["emblems"]) in expected
+    assert collab.parse_key("collab:1:jazz:T_A+T_B:T_A", lk) is None
+    assert collab.parse_key("collab:1:jazz:T_A+T_B:T_A+Nope", lk) is None
+
+
 def test_the_jazz_board_opens_the_most_traits_with_the_emblems_and_sonas_band():
     lk = Lookup(jazz_setdata())
     groups = jazz_groups()
@@ -468,6 +501,7 @@ def test_the_jazz_card_says_what_it_opens_and_whether_the_statistics_put_it_firs
     j = card["collab"]["jazz"]
     assert card["key"] == key and card["name"] == "合奏 #1 · 爵士乐多羁绊" and card["source"] == "collab"
     assert j["first"] is True and j["rank"].startswith("首推") and "开 " + str(j["active"]) + " 个羁绊" in j["why"]
+    assert "均名相同" in j["rank"] and j["place"] == j["base"]["place"] == 4.5
     assert {u["id"] for u in card["units"] if u["why"] == "jazz"} and card["notes"][0].startswith("爵士乐多羁绊")
     assert all(e["unit_name"] for e in j["emblems"]) and j["base"]["active"] < j["active"]
     # 爵士乐 units placing worse on their own boards: the board is still listed, not first
@@ -475,3 +509,15 @@ def test_the_jazz_card_says_what_it_opens_and_whether_the_statistics_put_it_firs
     assert bad["first"] is False and bad["rank"].startswith("不是首推") and bad["place"] - bad["base"]["place"] > collab.JAZZ_TIE
     # the plain card of the group has no 爵士乐 part
     assert comp_card("collab:1", sd, metatft={"unit_items": jazz_table()}, collab=groups)["collab"]["jazz"] is None
+
+
+def test_jazz_needs_measured_unit_averages_to_rank_boards_but_still_explains_the_traits():
+    sd, groups = jazz_setdata(), jazz_groups()
+    key = collab.jazz_key(1, [[GUARD]])
+    partial = jazz_table()
+    del partial["units"]["M1"]  # both boards use M1
+    for mt in (None, {"unit_items": partial}):
+        j = comp_card(key, sd, metatft=mt, collab=groups)["collab"]["jazz"]
+        assert j["first"] is None and j["place"] is None and j["base"]["place"] is None
+        assert "统计不全" in j["rank"] and "首推" not in j["rank"] and "4.50" not in j["rank"]
+        assert j["active"] > 0 and j["hp"] and j["emblems"]

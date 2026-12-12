@@ -300,15 +300,15 @@ def test_a_pick_click_between_games_is_refused(tmp_path, monkeypatch):
 
 def test_a_tick_runs_the_readers_without_breaking_on_a_real_shaped_frame(tmp_path, monkeypatch):
     mon, hub = monitor(tmp_path, monkeypatch)
-    import cv2
 
     from cloudpeak import vision
     from cloudpeak.perceive import HudReader
+    from cloudpeak.selfcheck import write_image
     from test_vision import swords_icon
 
     monkeypatch.setattr(HudReader, "read", lambda self, image: hud())
-    (tmp_path / "icons" / "hud").mkdir(parents=True)  # the marks reader's icon, as `icons sync` leaves it (made up)
-    cv2.imwrite(str(tmp_path / "icons" / "hud" / "swords.png"), swords_icon())
+    # cv2.imwrite silently fails on Windows when the temp path contains Chinese characters.
+    write_image(tmp_path / "icons" / "hud" / "swords.png", swords_icon())
     monkeypatch.setattr(vision, "ICON_DIR", tmp_path / "icons")
     with mon._lock:
         mon.tracker = OfferTracker()

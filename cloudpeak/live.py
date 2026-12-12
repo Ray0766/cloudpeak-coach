@@ -29,7 +29,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from . import tanks
+from .publicdata import PublicData
 from .advisor import econ_call
 from .autocap import open_autocheck, strip_off, whole_strip
 from .capture import STALE_S, Frame, ScreenGrabber, blank_rect, open_capture
@@ -57,10 +57,6 @@ from .stats import unit_alias_map
 from .winutil import find_game_window, visible_fraction
 
 MSG_OK = "正常"
-BUNDLE_RECHECK_S = 300.0  # how often the loop checks whether the MetaTFT bundle is stale or a sync failed
-# A failed Blitz refresh (offline, or no data for the set yet) is retried after 5, 10, 20 ... minutes,
-# at most this long: each attempt downloads 3.6-5 MB (latest + the PBE probes).
-BLITZ_BACKOFF_MAX_S = 6 * 3600.0
 ERROR_REPEAT_S = 60.0  # the same error from the same place is written to the timeline once a minute
 HUD_FRESH_S = 10.0  # a HUD stage older than this is not attached to an end-of-game write
 OFFER_HUD_S = 120.0  # the HUD read before an offer still tells the offer's stage this long after
@@ -183,7 +179,7 @@ def write_hp(match: dict[str, Any] | None) -> tuple[Any, int | None]:
     return write, (int(health) if isinstance(health, (int, float)) and not isinstance(health, bool) and health > 0 else None)
 
 
-class LiveMonitor:
+class LiveMonitor(PublicData):
     def __init__(
         self,
         cfg: dict[str, Any],
@@ -197,12 +193,16 @@ class LiveMonitor:
         stats_path: Path | None = None,
         clientlog: ClientLog | None = None,
         strip: Any = None,
+        public_data: PublicData | None = None,
     ) -> None:
         """``strip``: a ``stripwin.StripController`` (cli.cmd_live makes one when strip.enabled and
         advisor.show_live), opened while a game is on (``_strip_step``); None = no strip."""
-        self.cfg = cfg
+        super().__init__(cfg, setdata, stats_path=stats_path)
+        self.public_data = public_data
+        if public_data is not None:
+            # Panel actions are available immediately, before backfill and OCR warm-up finish.
+            public_data.copy_to(self)
         self.hub = hub
-        self.setdata = setdata
         self.get_sheets = get_sheets
         self.plan = plan
         self.locales = tuple(cfg["set"]["locales"])
@@ -224,66 +224,28 @@ class LiveMonitor:
         )
         self.clientlog = clientlog if clientlog is not None else ClientLog()  # TFT.log, read incrementally
         self.match = MatchState()  # the game in progress: ledger, newest end-of-game write, write count
-        self.stats_path = stats_path  # None = data/stats.db
         self._last_game: dict[str, Any] | None = None
         self._save_offer_frames = bool(tl["save_offer_frames"])
         self._save_carousel_frames = bool(tl.get("save_carousel_frames", True))
         self._snapshot_every = float(tl["snapshot_every_s"] or 0)
         self.hud_reader = HudReader(self.ocr, setdata.champions, locales=self.locales)
-        self._decision_stage: str | None = None
-        self._pending_stage: str | None = None
-        self._partial: tuple[str | None, int] = (None, 0)  # (stage, reads in a row without the gold or the level)
-        self._hud_missed = False  # a "hud_partial" was logged in this game
         # which readings this game is giving (cloudpeak.readings): published as state["readings"]
         self.readings = ReadingHealth(HUD_MISS_READS)
         self._offers_seen = 0  # augment offers detected in this game
-        self._log_phase: tuple[str | None, float] = (None, 0.0)  # TFT.log's phase and when the loop first saw it
-        self._log_planning = False  # _planning() at the last HUD look: the witness of the marks and the picked augments
-        self._round_seen_at = 0.0  # when a look last showed a round of a game (readings.round_on_screen)
-        self._round_shown = False  # the last look did (the window capture's own check looks only after such a look)
-        self._round_before = False  # the look before this one did (what this look's grab is judged after)
-        self.last_hud: HudState | None = None
-        self._hud_at = 0.0  # when last_hud was read (a stale stage is not passed on)
         self._show_advice = bool((cfg.get("advisor") or {}).get("show_live", True))
-        self._hp: int | None = None  # last HP read this game; the player list is often covered
-        self._hp_write: Any = None  # the end-of-game write that was newest when _hp was read (or taken from a write)
-        self._advice: dict[str, Any] | None = None
         self.purchases = PurchaseTracker({c.id: c.cost or 1 for c in setdata.shop_champions()})
         # the HUD's gold reads of the game in progress (cloudpeak.handgold): purchases it confirms, sales it shows; each
         # record goes to the timeline (type "gold"), and the replay reads them back
         self.gold = GoldWatch()
         self._gold_said: tuple[Any, set[Any]] = (None, set())  # (game, the judgements of rises already in the timeline)
-        self.bundle: dict[str, Any] | None = None
-        self._bundle_thread: threading.Thread | None = None
-        self._sync: dict[str, Any] = {"state": "idle", "error": None, "at": None}  # shown in the panel
-        self._next_bundle_check = 0.0
-        self.blitz: dict[str, Any] | None = None  # Blitz comp guides (cloudpeak.blitz), linked to MetaTFT comps
-        self._blitz_thread: threading.Thread | None = None
-        self._blitz_sync: dict[str, Any] = {"state": "idle", "error": None, "at": None}
-        self._next_blitz_check = 0.0
-        self._blitz_failures = 0  # consecutive failed refreshes (backoff)
-        self._blitz_retry_at = 0.0  # no refresh before this time after a failure
-        # 合奏 (cloudpeak.collab): op.gg's groups and numbers, refreshed as the Blitz comps (collab.refresh_hours, backing off
-        # after a failure, the last copy kept); the groups the panel goes by (op.gg's, else the list bundled with the program)
-        # and this game's group as the player gave it on the panel (cleared when the next game starts)
-        self.collab_bundle: dict[str, Any] | None = None
-        self.collab_groups: dict[str, Any] | None = None
         self.collab_choice = Choice()
-        self._collab_thread: threading.Thread | None = None
-        self._collab_sync: dict[str, Any] = {"state": "idle", "error": None, "at": None}
-        self._next_collab_check = 0.0
-        self._collab_failures = 0
-        self._collab_retry_at = 0.0
         self._errors: dict[str, tuple[str, float]] = {}  # where -> (last error, when written)
-        self._sheets_thread: threading.Thread | None = None
-        self._sheets_sync: dict[str, Any] = {"state": "idle", "error": None, "at": None}  # TFT Academy re-import
-        self._next_sheets_check = 0.0
         self._next_snapshot = 0.0
-        self._lock = threading.Lock()  # guards tracker + _status (loop thread vs. web thread)
         self._status: dict[str, Any] = {
             "window": False,
             "visible": False,
             "black": False,
+            "read_error": False,  # the loop is running, but its last attempt to read the screen failed
             "size": None,
             "ocr_ms": None,
             "message": "启动中",
@@ -300,27 +262,9 @@ class LiveMonitor:
         self.augment_picks = AugmentPicks(out_dir=getattr(self.games, "out_dir", None))
         self._picks_lock = threading.Lock()  # the loop (offers, screen picks) and the web thread (panel clicks)
         self._picks_handed: dict[str, tuple[Any, ...]] = {}  # game id -> the picks handed to the stats store
-        self._target: dict[str, Any] | None = None  # the last published target comp
-        self._target_line: dict[str, Any] | None = None  # the last published line about it (view.status)
-        self._econ_plan: dict[str, Any] | None = None  # its levelling plan (econ.plan_for)
-        self._match_content: dict[str, Any] | None = None  # the last state["match"]
-        self._scout: dict[str, Any] | None = None  # the last scout block (strengths for the econ lobby)
-        self._scout_write: Any = None  # write number of _scout_cur
-        self._scout_cur: dict[str, Any] | None = None
-        self._scout_prev: dict[str, Any] | None = None
         self._guides: tuple[int, Any] = (0, None)  # (id of the MetaTFT bundle, its comp guides): re-read with the bundle
         # ---- screen readers (cloudpeak.vision): last result per reader, read at config cadences
         self.vision_cfg: dict[str, Any] = dict(cfg.get("vision") or {})
-        self._vision: dict[str, Any] = {"marks": None, "bench": None, "augments": None, "armory": None, "carousel": None}
-        self._vision_next: dict[str, float] = {"bench": 0.0, "augments": 0.0, "armory": 0.0, "carousel": 0.0}
-        self._carousel_saved = 0  # frames of the carousel on screen saved (timeline.save_carousel_frames), per carousel
-        self._aug_read_at = 0.0  # when the picked-augment box was last looked at
-        self._vision_game: Any = None  # the game the cached readings belong to
-        self._aug_watch: dict[str, Any] | None = None  # after an offer closes: look for the new icon
-        self._aug_count_before: int | None = None  # snapshot at first open, also for a resumed selection
-        self._late: dict[str, Any] | None = None  # full readings in a row that were the same: {sig, n, stage}
-        self._ui: dict[str, float | None] = {"carousel": None, "armory": None}  # last TFT.log screen open per kind
-        self._ui_scan: tuple[int, int] = (0, 0)  # (id of the GameLog, events scanned)
         self._item_tm: dict[str, Any] = {}  # item icon templates (vision.prepare_item_icons), loaded in run()
         self._aug_tm: dict[str, Any] = {}  # augment glyph templates
         self._names: dict[str, str] = {}
@@ -333,7 +277,6 @@ class LiveMonitor:
         self._game_visible = True  # the last tick could see the game (not minimized, not covered)
         self._black_since: float | None = None  # first look of the current run of black frames
         self._strip_over: Any = None  # the strip's frame box last reported outside vision.STRIP_RECT
-        self._out_since: float | None = None  # when the player was first seen out in this game
         # the loop's own in-game check of the window capture (cloudpeak.autocap; capture.method auto), made in run()
         self.autocap: Any = None
         if strip is not None and getattr(strip, "on_event", None) is None:
@@ -345,6 +288,45 @@ class LiveMonitor:
         log_path = getattr(getattr(self.clientlog, "tail", None), "path", None)
         self.fights: FightLog | None = FightLog(log_path) if log_path is not None else None
         self._fights_lock = threading.Lock()  # the loop polls, a web-thread publish reads
+        self._reset_game_cache(None)
+
+    def _reset_game_cache(self, game_id: Any) -> None:
+        """All readings and derived state tied to one game. Shared by startup and game changes:
+        a missed opening HUD or missing final write must not keep the last game's HP, call or shop."""
+        self._vision_game = game_id
+        self.purchases.reset()
+        self._decision_stage: str | None = None
+        self._pending_stage: str | None = None
+        self._partial: tuple[str | None, int] = (None, 0)  # (stage, reads in a row without the gold or the level)
+        self._hud_missed = False  # a "hud_partial" was logged in this game
+        self._log_phase: tuple[str | None, float] = (None, 0.0)  # TFT.log's phase and when the loop first saw it
+        self._log_planning = False  # _planning() at the last HUD look: the witness of the marks and the picked augments
+        self._round_seen_at = 0.0  # when a look last showed a round of a game (readings.round_on_screen)
+        self._round_shown = False  # the last look did (the window capture's own check looks only after such a look)
+        self._round_before = False  # the look before this one did (what this look's grab is judged after)
+        self.last_hud: HudState | None = None
+        self._hud_at = 0.0  # when last_hud was read (a stale stage is not passed on)
+        self._hp: int | None = None  # last HP read this game; the player list is often covered
+        self._hp_write: Any = None  # the end-of-game write that was newest when _hp was read (or taken from a write)
+        self._advice: dict[str, Any] | None = None
+        self._target: dict[str, Any] | None = None  # the last published target comp
+        self._target_line: dict[str, Any] | None = None  # the last published line about it (view.status)
+        self._econ_plan: dict[str, Any] | None = None  # its levelling plan (econ.plan_for)
+        self._match_content: dict[str, Any] | None = None  # the last state["match"]
+        self._scout: dict[str, Any] | None = None  # the last scout block (strengths for the econ lobby)
+        self._scout_write: Any = None  # write number of _scout_cur
+        self._scout_cur: dict[str, Any] | None = None
+        self._scout_prev: dict[str, Any] | None = None
+        self._vision: dict[str, Any] = {"marks": None, "bench": None, "augments": None, "armory": None, "carousel": None}
+        self._vision_next: dict[str, float] = {"bench": 0.0, "augments": 0.0, "armory": 0.0, "carousel": 0.0}
+        self._carousel_saved = 0  # frames of the carousel on screen saved (timeline.save_carousel_frames), per carousel
+        self._aug_read_at = 0.0  # when the picked-augment box was last looked at
+        self._aug_watch: dict[str, Any] | None = None  # after an offer closes: look for the new icon
+        self._aug_count_before: int | None = None  # snapshot at first open, also for a resumed selection
+        self._late: dict[str, Any] | None = None  # full readings in a row that were the same: {sig, n, stage}
+        self._ui: dict[str, float | None] = {"carousel": None, "armory": None}  # last TFT.log screen open per kind
+        self._ui_scan: tuple[int, int] = (0, 0)  # (id of the GameLog, events scanned)
+        self._out_since: float | None = None  # when the player was first seen out in this game
         self._foe_marks: dict[str, list[Any]] = {}  # round -> the slots the screen marked before it (None: not linked)
         self._foe_snaps: tuple[Any, list[dict[str, Any]]] = (None, [])  # (file signature, the game's writes)
 
@@ -357,12 +339,19 @@ class LiveMonitor:
         self._thread = threading.Thread(target=self.run, name="cloudpeak-live", daemon=True)
         self._thread.start()
 
-    def stop(self, timeout: float = 5.0) -> None:
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def stop(self, timeout: float | None = None) -> None:
+        """A mode change must not acknowledge shutdown while a capture can still be in progress."""
         self._stop.set()
-        if self._thread:
-            self._thread.join(timeout=timeout)
-        if self.strip is not None:
-            self.strip.shutdown()
+        try:
+            if self.strip is not None:
+                self.strip.shutdown()
+        finally:
+            if self.running:
+                self._thread.join(timeout=timeout)
 
     # ----------------------------------------------------------------- loop
 
@@ -375,15 +364,18 @@ class LiveMonitor:
             augments=len(self.setdata.augments),
             vocabulary=len(self.matcher),
         )
-        self._safe(self.load_stats_bundle, "stats_load")
-        self._safe(self.check_sheets, "sheets_check")
-        self._safe(self.load_blitz_bundle, "blitz_load")
-        self._safe(self.load_collab_bundle, "collab_load")
-        self._safe(self.backfill_games, "backfill")
-        self._safe(self.load_icons, "icons")
-        self._safe(self.republish, "publish")
+        if self.public_data is None:
+            self.refresh_due()
+        for task, where in ((self.backfill_games, "backfill"), (self.load_icons, "icons"), (self.republish, "publish")):
+            if self._stop.is_set():
+                return
+            self._safe(task, where)
+        if self._stop.is_set():
+            return
         try:
             self.ocr.warm_up()
+            if self._stop.is_set():
+                return
             # the screen grab is ScreenGrabber of this module (tests put a fake one in its place)
             say = lambda kind, **fields: self.timeline.write(kind, **fields)  # noqa: E731
             grabber = open_capture(self.cfg, on_event=say, screen=lambda: ScreenGrabber(), covering=self._strip_covering,
@@ -394,7 +386,8 @@ class LiveMonitor:
             self._safe(self.republish, "publish")
             return
         try:
-            self.autocap = open_autocheck(self.cfg, grabber, on_event=say)
+            if not self._stop.is_set():
+                self.autocap = open_autocheck(self.cfg, grabber, on_event=say)
         except Exception as exc:  # the check is a bonus: the screen grab works without it
             self.timeline.write("error", where="autocap", error=repr(exc))
         try:
@@ -418,29 +411,26 @@ class LiveMonitor:
         """One loop iteration. The screen, the client log and the data refreshes fail separately:
         a broken capture must not stop the game record (it does not need the screen), and the
         other way round."""
+        # Join before reading the first frame. Once in a game, check the log for a change
+        # of game first, but keep the end-of-game file until we know this frame's stage.
+        joining = self._vision_game is None
+        self._try("poll_games", self.poll_games if joining else self._poll_active_log)
+        if self._stop.is_set():
+            return
         t0 = time.perf_counter()
         try:
             self._tick(grabber)
         except Exception as exc:  # keep the loop alive; surface the problem in the panel
-            self._set_status(message=f"内部错误：{exc!r}")
+            self._set_status(read_error=True, message=f"内部错误：{exc!r}")
             self._error("tick", exc)
         self._set_status(tick_at=int(time.time() // TICK_EVERY_S * TICK_EVERY_S))  # coarse: no publish every second
         self._perf_add("tick", t0)
-        try:
-            self.poll_games()
-        except Exception as exc:
-            self._error("poll_games", exc)
-        try:
-            if time.time() >= self._next_bundle_check:
-                self.load_stats_bundle()
-            if time.time() >= self._next_sheets_check:
-                self.check_sheets()
-            if time.time() >= self._next_blitz_check:
-                self.load_blitz_bundle()
-            if time.time() >= self._next_collab_check:
-                self.load_collab_bundle()
-        except Exception as exc:
-            self._error("refresh", exc)
+        if self._stop.is_set():
+            return
+        if not joining:
+            self._try("poll_games", self._poll_writes)
+        if self.public_data is None:
+            self.refresh_due()
         try:
             self.republish()
         except Exception as exc:  # a broken publish must not end the capture loop
@@ -461,11 +451,8 @@ class LiveMonitor:
         self._errors[where] = (text, now)
         self.timeline.write("error", where=where, error=text[:500])
 
-    def _safe(self, fn: Any, where: str) -> None:
-        try:
-            fn()
-        except Exception as exc:
-            self.timeline.write("error", where=where, error=repr(exc))
+    def _data_event(self, kind: str, **fields: Any) -> None:
+        self.timeline.write(kind, **fields)
 
     def _capture_status(self) -> dict[str, Any]:
         """``_status`` plus the timeline's dropped records while its writes fail (caller holds _lock)."""
@@ -529,11 +516,13 @@ class LiveMonitor:
         round_before, self._round_shown = self._round_shown, False
         self._round_before = round_before
         win = find_game_window(tuple(cap["window_titles"]), tuple(cap["window_classes"]))
+        if self._stop.is_set():
+            return
         self._game_win = win
         now = time.time()
         if win is None:
             self._black_since = None
-            self._set_status(window=False, visible=False, black=False, size=None, ocr_ms=None, message=MSG_NO_WINDOW)
+            self._set_status(window=False, visible=False, black=False, read_error=False, size=None, ocr_ms=None, message=MSG_NO_WINDOW)
             self._feed(None, now, None)  # the game is gone: let an open offer time out
             return
         # A covered game (another window in front) is not read: a screen grab would read that other window. A
@@ -552,17 +541,21 @@ class LiveMonitor:
             # we cannot see the game; keep whatever was showing rather than guessing
             self._game_visible = False
             self._black_since = None
-            self._set_status(window=True, visible=False, black=False, size=[win.width, win.height], message=MSG_HIDDEN)
+            self._set_status(window=True, visible=False, black=False, read_error=False, size=[win.width, win.height], message=MSG_HIDDEN)
             return
         self._game_visible = visible
+        if self._stop.is_set():
+            return
         t_grab = time.perf_counter()
         frame = grabber.grab(win)
+        if self._stop.is_set():
+            return
         if frame.method == "screen" and visible:  # our strip still in it, as the check needs it
             self._autocap_look(win, frame, shown, (time.perf_counter() - t_grab) * 1000, round_before)
         stale = frame.age > STALE_S  # a window capture of a game that has stopped drawing: no picture of it now
         if stale or (not visible and frame.method != "window"):  # covered, and the window capture gave way to the screen
             self._black_since = None
-            self._set_status(window=True, visible=False, black=False, size=[win.width, win.height], message=MSG_STALE if stale else MSG_HIDDEN)
+            self._set_status(window=True, visible=False, black=False, read_error=False, size=[win.width, win.height], message=MSG_STALE if stale else MSG_HIDDEN)
             return
         self._blank_strip(frame, win)
         if frame.is_black:
@@ -572,7 +565,7 @@ class LiveMonitor:
             if self._black_since is None:
                 self._black_since = now
             if now - self._black_since >= float(cap.get("black_confirm_s", 0.0)):
-                self._set_status(window=True, visible=True, black=True, size=[win.width, win.height], message=MSG_BLACK)
+                self._set_status(window=True, visible=True, black=True, read_error=False, size=[win.width, win.height], message=MSG_BLACK)
             return
         self._black_since = None
         status: dict[str, Any] = {}
@@ -586,7 +579,6 @@ class LiveMonitor:
             _lines, offer = analyze_image(frame.image, self.ocr, self.matcher, self.cfg)
             # coarse on purpose: avoids a panel update every tick
             status["ocr_ms"] = int(round((time.perf_counter() - t0) * 1000.0 / 100.0) * 100)
-        self._set_status(window=True, visible=True, black=False, size=[win.width, win.height], message=MSG_OK, **status)
         self._feed(offer, frame.ts, frame)
         if offer is None and self.tracker.active is None:
             raw = self.hud_reader.read(frame.image)
@@ -606,6 +598,9 @@ class LiveMonitor:
         if self._snapshot_every > 0 and now >= self._next_snapshot:
             self._next_snapshot = now + self._snapshot_every
             self.timeline.save_frame(f"snap-{time.strftime('%H%M%S')}.jpg", frame.image)
+        # A grab can succeed while the HUD reader keeps failing. Only announce recovery after both,
+        # including to a web-thread publish in the middle of the next read.
+        self._set_status(window=True, visible=True, black=False, read_error=False, size=[win.width, win.height], message=MSG_OK, **status)
 
     def _with_known_hp(self, hud: HudState) -> HudState:
         """Fill a missing HP with the last one read in this game (reset when a new game starts), or with my health
@@ -700,10 +695,9 @@ class LiveMonitor:
     def _observe_hud(self, raw: HudState, hud: HudState, image: np.ndarray | None, now: float) -> None:
         """Every HUD reading of one look: ``raw`` as read from the screen, ``hud`` with the HP filled in."""
         with self._lock:
-            restart = self.readings.stage(raw.stage)
-        if restart:  # 1-x after a later stage and nothing announced the new game (TFT.log unreadable)
-            self._reset_readings(self._vision_game)
-            self.readings.stage(raw.stage)
+            if self.readings.stage(raw.stage):  # 1-x after a later stage and nothing announced the new game (TFT.log unreadable)
+                self._reset_readings(self._vision_game)
+                self.readings.stage(raw.stage)
         planning = self._log_planning = self._planning(now)
         # what this look did read, for the record of a reading that goes missing on it
         seen = {"bar": [k for k, v in raw.bar().items() if v], "level_text": raw.level_text, "planning_by_log": planning}
@@ -738,10 +732,9 @@ class LiveMonitor:
         return rest if rest["missing"] or rest["derived"] or rest.get("conflicts") else None
 
     def _reset_readings(self, game_id: Any) -> None:
-        """A game is over (or another began): its per-reading tallies go to the timeline, the count starts again."""
-        with self._lock:
-            tallies = self.readings.reset()
-            self._offers_seen = 0
+        """Save the finished game's tallies and start counting again. Caller holds _lock."""
+        tallies = self.readings.reset()
+        self._offers_seen = 0
         if tallies:
             self.timeline.write("readings", game_id=game_id, readings=tallies)
 
@@ -872,157 +865,6 @@ class LiveMonitor:
 
     # -------------------------------------------------------------- publish
 
-    def load_stats_bundle(self) -> None:
-        """Load the cached MetaTFT bundle; refresh it in the background when missing or older than
-        ext.refresh_hours (0 = never: only `stats --sync` / `setup` download it)."""
-        from .extstats import load_bundle
-
-        self._next_bundle_check = time.time() + BUNDLE_RECHECK_S
-        if self._bundle_thread and self._bundle_thread.is_alive():
-            return
-        bundle = load_bundle(self.setdata.set_key)
-        tanks.apply(bundle, None, self.setdata)  # its comps' main tanks built by their statistics (the Blitz comps: at their load)
-        with self._lock:
-            if bundle is not None:
-                self.bundle = bundle
-            current = self.bundle
-        max_age = float((self.cfg.get("ext") or {}).get("refresh_hours", 6) or 0) * 3600
-        try:
-            age = time.time() - float((current or {}).get("fetched_at") or 0)
-        except (TypeError, ValueError):
-            age = max_age + 1
-        if max_age > 0 and (current is None or age > max_age):
-            self._bundle_thread = threading.Thread(target=self._refresh_bundle, args=(max_age,), name="cloudpeak-stats", daemon=True)
-            self._bundle_thread.start()
-
-    def _refresh_bundle(self, max_age: float) -> None:
-        from .extstats import ExtError, Fetcher, sync_metatft
-        from .stats import StatsDB
-
-        self.timeline.write("status", message="正在同步 MetaTFT 统计")
-        with self._lock:
-            self._sync = {"state": "running", "error": None, "at": time.time()}
-        self._safe(self.republish, "publish")
-        state: dict[str, Any]
-        try:
-            db = StatsDB(self.stats_path)
-            try:
-                res = sync_metatft(self.setdata, db, Fetcher(max_age_s=max_age), log=lambda m: None)
-            finally:
-                db.close()
-            tanks.apply(res["bundle"], None, self.setdata)
-            with self._lock:
-                self.bundle = res["bundle"]
-            self.timeline.write("stats_sync", counts=res["counts"])
-            state = {"state": "ok", "error": None, "at": time.time()}
-        except Exception as exc:  # any failure: keep the old bundle, show it, retry on the next check
-            self.timeline.write("error", where="stats_sync", error=repr(exc))
-            msg = str(exc) if isinstance(exc, ExtError) else f"{type(exc).__name__}: {exc}"
-            state = {"state": "error", "error": msg[:200], "at": time.time()}
-        with self._lock:
-            self._sync = state
-        self._safe(self.republish, "publish")
-
-    def load_blitz_bundle(self) -> None:
-        """Load the cached Blitz comps (re-linked to the current MetaTFT comps); refresh them in
-        the background when missing or older than blitz.refresh_hours. A failed refresh keeps them."""
-        from .blitz import link_metatft, load_blitz
-
-        self._next_blitz_check = time.time() + BUNDLE_RECHECK_S
-        cfg = self.cfg.get("blitz") or {}
-        hours = float(cfg.get("refresh_hours", 6) or 0)
-        if self._blitz_thread and self._blitz_thread.is_alive():
-            return
-        blitz = load_blitz(self.setdata.set_key)
-        with self._lock:
-            bundle = self.bundle
-            metatft = (bundle or {}).get("comps")
-        if blitz is not None:
-            link_metatft(blitz["comps"], metatft)
-            tanks.apply(bundle, blitz, self.setdata)  # main tanks by the bundle's statistics (its comps already: at its load)
-            with self._lock:
-                self.blitz = blitz
-        try:
-            age = time.time() - float((blitz or {}).get("fetched_at") or 0)
-        except (TypeError, ValueError):
-            age = float("inf")
-        if hours > 0 and (blitz is None or age > hours * 3600) and time.time() >= self._blitz_retry_at:
-            self._blitz_thread = threading.Thread(target=self._refresh_blitz, args=(dict(cfg), metatft), name="cloudpeak-blitz", daemon=True)
-            self._blitz_thread.start()
-
-    def _refresh_blitz(self, cfg: dict[str, Any], metatft: list[dict[str, Any]] | None) -> None:
-        from .blitz import BlitzError, sync_blitz
-
-        with self._lock:
-            self._blitz_sync = {"state": "running", "error": None, "at": time.time()}
-        state: dict[str, Any]
-        try:
-            blitz = sync_blitz(self.setdata, cfg, metatft_comps=metatft, log=lambda m: None)
-            with self._lock:
-                bundle = self.bundle
-            tanks.apply(bundle, blitz, self.setdata)
-            with self._lock:
-                self.blitz = blitz
-            self.timeline.write("blitz_sync", query=blitz["query"], comps=len(blitz["comps"]), linked=blitz["metatft_linked"], note=blitz["note"])
-            state = {"state": "ok", "error": None, "at": time.time()}
-            self._blitz_failures, self._blitz_retry_at = 0, 0.0
-        except Exception as exc:  # keep the cached comps, show the problem, retry later (backing off)
-            self.timeline.write("error", where="blitz_sync", error=repr(exc))
-            msg = str(exc) if isinstance(exc, BlitzError) else f"{type(exc).__name__}: {exc}"
-            self._blitz_failures += 1
-            wait = min(BUNDLE_RECHECK_S * 2 ** (self._blitz_failures - 1), BLITZ_BACKOFF_MAX_S)
-            self._blitz_retry_at = time.time() + wait
-            state = {"state": "error", "error": msg[:200], "at": time.time(), "retry_at": round(self._blitz_retry_at)}
-        with self._lock:
-            self._blitz_sync = state
-        self._safe(self.republish, "publish")
-
-    def load_collab_bundle(self) -> None:
-        """Load op.gg's cached 合奏 groups (else the list bundled with the program); refresh them in the background when
-        missing or older than collab.refresh_hours. A failed refresh keeps them (as the Blitz comps)."""
-        from .collab import group_list, load_collab
-
-        self._next_collab_check = time.time() + BUNDLE_RECHECK_S
-        hours = float((self.cfg.get("collab") or {}).get("refresh_hours", 6) or 0)
-        if self._collab_thread and self._collab_thread.is_alive():
-            return
-        bundle = load_collab(self.setdata.set_key)
-        groups = group_list(self.setdata.set_key, bundle)
-        with self._lock:
-            self.collab_bundle, self.collab_groups = bundle, groups
-        try:
-            age = time.time() - float((bundle or {}).get("fetched_at") or 0)
-        except (TypeError, ValueError):
-            age = float("inf")
-        if hours > 0 and (bundle is None or age > hours * 3600) and time.time() >= self._collab_retry_at:
-            self._collab_thread = threading.Thread(target=self._refresh_collab, name="cloudpeak-collab", daemon=True)
-            self._collab_thread.start()
-
-    def _refresh_collab(self) -> None:
-        from .collab import CollabError, group_list, sync_collab
-
-        with self._lock:
-            self._collab_sync = {"state": "running", "error": None, "at": time.time()}
-        state: dict[str, Any]
-        try:
-            bundle = sync_collab(self.setdata, log=lambda m: None)
-            with self._lock:
-                self.collab_bundle, self.collab_groups = bundle, group_list(self.setdata.set_key, bundle)
-            self.timeline.write("collab_sync", groups=len(bundle["groups"]), patch=bundle.get("patch"), updated=bundle.get("updated"),
-                                check=bundle.get("check"))
-            state = {"state": "ok", "error": None, "at": time.time()}
-            self._collab_failures, self._collab_retry_at = 0, 0.0
-        except Exception as exc:  # keep the last groups, show the problem, retry later (backing off)
-            self.timeline.write("error", where="collab_sync", error=repr(exc))
-            msg = str(exc) if isinstance(exc, CollabError) else f"{type(exc).__name__}: {exc}"
-            self._collab_failures += 1
-            wait = min(BUNDLE_RECHECK_S * 2 ** (self._collab_failures - 1), BLITZ_BACKOFF_MAX_S)
-            self._collab_retry_at = time.time() + wait
-            state = {"state": "error", "error": msg[:200], "at": time.time(), "retry_at": round(self._collab_retry_at)}
-        with self._lock:
-            self._collab_sync = state
-        self._safe(self.republish, "publish")
-
     def collab_act(self, body: dict[str, Any]) -> dict[str, Any]:
         """A 合奏 action from the panel (``collab.Choice.act``: raises ValueError for a bad one); the state is built again."""
         with self._lock:
@@ -1031,41 +873,6 @@ class LiveMonitor:
         self.timeline.write("collab_pick", game_id=self.match.game_id, seen=view["seen"], chosen=view["chosen"], auto=view["auto"])
         self._safe(self.republish, "publish")
         return view
-
-    def check_sheets(self) -> None:
-        """Re-import the TFT Academy lists in the background when the last check is older than
-        sheets.refresh_hours. The panel picks the new YAML up through ``get_sheets``."""
-        self._next_sheets_check = time.time() + BUNDLE_RECHECK_S
-        hours = float((self.cfg.get("sheets") or {}).get("refresh_hours", 12) or 0)
-        if hours <= 0 or (self._sheets_thread and self._sheets_thread.is_alive()):
-            return
-        from .importers import last_checked
-
-        if time.time() - last_checked(self.setdata.set_key) < hours * 3600:
-            return
-        self._sheets_thread = threading.Thread(target=self._refresh_sheets, args=(hours * 3600,), name="cloudpeak-sheets", daemon=True)
-        self._sheets_thread.start()
-
-    def _refresh_sheets(self, max_age: float) -> None:
-        from .importers import refresh_academy
-
-        with self._lock:
-            self._sheets_sync = {"state": "running", "error": None, "at": time.time()}
-        state: dict[str, Any]
-        try:
-            res = refresh_academy(self.setdata, max_age, log=lambda m: None)
-            if res is not None:
-                self.timeline.write(
-                    "sheets_sync", changed=res["changed"], rated=res["rated"], staged=res["staged"],
-                    comps=res["comps"], academy_updated=res["academy_updated"],
-                )
-            state = {"state": "ok", "error": None, "at": time.time()}
-        except Exception as exc:  # keep the sheets on disk; the next check retries
-            self.timeline.write("error", where="sheets_sync", error=repr(exc))
-            state = {"state": "error", "error": f"{type(exc).__name__}: {exc}"[:200], "at": time.time()}
-        with self._lock:
-            self._sheets_sync = state
-        self._safe(self.republish, "publish")
 
     def backfill_games(self) -> None:
         """Record games the client logs show finished while the monitor was not running, and bring the
@@ -1103,31 +910,43 @@ class LiveMonitor:
         if changes:
             self.timeline.write("stats_refresh", matches=changes)
 
+    def _poll_active_log(self) -> None:
+        """TFT.log can jump directly to new credentials without an end marker. In that case
+        bind purchases, gold and offers to the new game before reading anything on screen."""
+        self.clientlog.poll()
+        game = self.clientlog.current
+        if game is not None and game.game_id is not None and game.game_id != self._vision_game:
+            self._update_match()
+
+    def _update_match(self) -> None:
+        with self._lock:
+            self.match.update(self.clientlog, self.games, self._unit_alias)
+            gid = self.match.game_id
+            if gid != self._vision_game:
+                self._new_game(gid)
+            self._scan_screens()  # after clearing the previous game's open screens, including the very first poll
+
     def poll_games(self) -> dict[str, Any] | None:
         """Follow the client log, keep each end-of-game write, refresh the match state, record a
         finished game (final write or the log's end-of-game marker) and log it on the timeline."""
         self.clientlog.poll()
+        return self._poll_writes()
+
+    def _poll_writes(self) -> dict[str, Any] | None:
         if self.fights is not None:
             try:
                 with self._fights_lock:
                     self.fights.poll()
             except Exception as exc:  # the next-opponent block only; the rest of the poll goes on
                 self._error("nextfoe_log", exc)
-        self._scan_screens()
         fresh = self.last_hud is not None and time.time() - self._hud_at < HUD_FRESH_S
         summary = self.games.poll(log=self.clientlog, stage=self.last_hud.stage if fresh else None)
-        with self._lock:
-            self.match.update(self.clientlog, self.games, self._unit_alias)
-            gid = self.match.game_id
-        if gid != self._vision_game:
-            self._new_game(gid)
+        self._update_match()
         if summary is None:
             return None
         self._last_game = {
             k: summary.get(k) for k in ("game_id", "placement", "placement_range", "queue", "ranked", "ended_at_text")
         }
-        with self._lock:
-            self.purchases.reset()
         # a later record of a game already recorded (final write, then the player left) is no new game
         kind = "game_update" if summary.get("supersedes") else "game_end"
         self.timeline.write(kind, **{k: v for k, v in summary.items() if k != "final_board"})
@@ -1171,17 +990,14 @@ class LiveMonitor:
         self._set_status(strip_over=bool(over), strip_small=small() if callable(small) else None)
 
     def _new_game(self, game_id: Any) -> None:
-        """The current game changed (or ended): readings of the old one no longer apply."""
+        """Caller holds _lock from match.update through reset: a publish cannot mix the two games."""
         self._reset_readings(self._vision_game)
-        with self._lock:
-            self._vision_game = game_id
-            self._vision = {"marks": None, "bench": None, "augments": None, "armory": None, "carousel": None}
-            self._aug_watch = self._late = None
-            self._aug_count_before = None
-            self._scout_write = self._scout_cur = self._scout_prev = None
-            self._foe_marks = {}
-            self._out_since = None
-            self._hud_missed, self._partial = False, (None, 0)
+        self._reset_game_cache(game_id)
+        # No pending, active or recently closed offer can belong to the next game. Only the
+        # session-wide numbering (timeline events and frame names) continues.
+        prev = self.tracker
+        self.tracker = OfferTracker(prev.confirm_frames, prev.release_s, prev.reopen_s)
+        self.tracker.seq, self.tracker.offer_id = prev.seq, prev.offer_id
         self.collab_choice.new_game(game_id)  # a group chosen in the game before is cleared once this one starts
         if self.strip is not None:
             self.strip.new_game()
@@ -1193,7 +1009,7 @@ class LiveMonitor:
         while the screen shows a game that the client log does not name (the reading "log" is missing and a
         look showed a round within OFFER_HUD_S, which spans a carousel or an offer): the strip is where the
         player sees why the panel says 不在对局中."""
-        if self.strip is None:
+        if self.strip is None or self._stop.is_set():
             return
         now = time.time() if now is None else now
         with self._lock:
@@ -1622,13 +1438,21 @@ class LiveMonitor:
 
     def republish(self) -> None:
         """Rebuild the panel state and publish it if anything visible changed."""
+        # Serialize from the snapshot through delivery. Locking just the final comparison lets an
+        # older web/refresh-thread snapshot overwrite a newer read after the capture lock was released.
+        with self._publish_lock:
+            self._publish_current()
+
+    def _publish_current(self) -> None:
         t0 = time.perf_counter()
         sheets = self.get_sheets()
-        # the in-game lock applies to its own game only (a new game clears it); the pins stay
-        locked = self._try("plan_lock", lambda: self.plan.lock_for(self.match.game_id))
-        plan = self.plan.get()  # the pins (+ "lock:<id>"): the panel's comps table and its lock buttons
-        aim = ([LOCK_PREFIX + locked] if locked else []) + self.plan.pins()  # the target: the lock, else the first pin
         with self._lock:
+            if self.public_data is not None:
+                self.public_data.copy_to(self)
+            # Resolve the lock for the same match the panel will see, even across a game change.
+            locked = self._try("plan_lock", lambda: self.plan.lock_for(self.match.game_id))
+            plan = self.plan.get()  # the pins (+ "lock:<id>"): the panel's comps table and its lock buttons
+            aim = ([LOCK_PREFIX + locked] if locked else []) + self.plan.pins()  # the target: the lock, else the first pin
             content = build_state(
                 ts=0.0,
                 capture=self._capture_status(),
@@ -1684,6 +1508,7 @@ class LiveMonitor:
             self._target = target
             self._econ_plan = self._try("econ_plan", lambda: econ_plan(target, bundle, blitz)) if target else None
             self._scout = blocks["scout"] if isinstance(blocks.get("scout"), dict) and blocks["scout"].get("players") else None
+            content["rank_sync"] = dict(self._rank_sync)
             content["sheets_sync"] = dict(self._sheets_sync)
             blitz_d = blitz or {}
             content["blitz"] = {  # a summary only: the comps stay in self.blitz
@@ -1704,10 +1529,7 @@ class LiveMonitor:
             self._target_line = view.get("status") if isinstance(view.get("status"), dict) else None
         self._perf_add("republish", t0)
         self._maybe_log_perf()
-        with self._publish_lock:
-            if content == self._last_content:
-                return
-            self._last_content = content
-            state = dict(content)
-            state["ts"] = time.time()
-            self.hub.publish(state)
+        if content == self._last_content:
+            return
+        self.hub.publish({**content, "ts": time.time()})
+        self._last_content = content
